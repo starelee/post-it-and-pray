@@ -383,13 +383,44 @@
       if (dayStartOpen) closeDayStart();
       archivePanelEl.classList.add('open');
       renderUpcoming();
+      syncArchivePanelRoom();
     } else {
-      archivePanelEl.classList.remove('open');
+      closeArchivePanel();
     }
   }
 
   function closeArchivePanel() {
+    archivePanelEl.style.removeProperty('--nmp-room');
     archivePanelEl.classList.remove('open');
+  }
+
+  // 패드는 보드 맨 위(top: 0)에 뜨고, 내용이 길면 90vh까지 내려와 pray later
+  // 맨 아래 "not my problem... yet" 줄을 덮는다. 그 줄이 보일 때만 이 패드의
+  // 최대 높이를 줄 위에서 끊는다. 검색·하루 시작하기 패드에는 넣지 않는다.
+  // 위치는 저장되지 않는다(드래그로 옮기는 기능 없음). 접혀 있어 줄이 없으면
+  // 변수를 비워 90vh를 유지한다.
+  function syncArchivePanelRoom() {
+    if (!archivePanelEl.classList.contains('open')) {
+      archivePanelEl.style.removeProperty('--nmp-room');
+      return;
+    }
+    const btn = upcomingOpenBtn;
+    if (!btn || btn.hidden || btn.getClientRects().length === 0) {
+      archivePanelEl.style.removeProperty('--nmp-room');
+      return;
+    }
+    const wrap = archivePanelEl.parentElement;
+    if (!wrap) return;
+    const gap = 20; // 패드 그림자가 줄 글자를 가리지 않게
+    const room = Math.round(btn.getBoundingClientRect().top - wrap.getBoundingClientRect().top - gap);
+    if (room < 1) {
+      archivePanelEl.style.removeProperty('--nmp-room');
+      return;
+    }
+    const next = room + 'px';
+    if (archivePanelEl.style.getPropertyValue('--nmp-room') !== next) {
+      archivePanelEl.style.setProperty('--nmp-room', next);
+    }
   }
 
   if (upcomingOpenBtn) upcomingOpenBtn.addEventListener('click', () => {
@@ -2615,7 +2646,7 @@
   const logoEl = document.querySelector('.logo');
   if (logoEl) {
     logoEl.addEventListener('click', () => {
-      archivePanelEl.classList.remove('open');
+      closeArchivePanel();
       closeSearchPanel();
       if (isLupinOpen()) setLupinOpen(false);
       if (collapseSections.someday) collapseSections.someday.setOpen(false);
@@ -8287,6 +8318,7 @@
     if (screenEl.style.getPropertyValue('--screen-top') !== top + 'px') {
       screenEl.style.setProperty('--screen-top', top + 'px');
     }
+    syncArchivePanelRoom();
   }
   if (screenEl && 'ResizeObserver' in window) new ResizeObserver(updateScreenTop).observe(boardRowEl);
   window.addEventListener('resize', updateScreenTop);

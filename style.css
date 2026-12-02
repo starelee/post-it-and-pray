@@ -841,6 +841,14 @@
     transform: translateX(-50%) translateY(0);
   }
 
+  /* not my problem... yet 패드만. 검색·하루 시작하기는 위 .archive-panel.open의
+     90vh, top: 0, z-index: 100을 그대로 쓴다. 줄이 펼쳐져 있는 동안 script가
+     --nmp-room을 그 줄 위까지로 넣어서, 이 패드가 그 줄을 덮지 않게 한다.
+     변수가 없으면 min() 결과가 90vh라 예전과 같다. */
+  #archivePanel.open {
+    max-height: min(90vh, var(--nmp-room, 90vh));
+  }
+
   .archive-panel-inner {
     position: relative;
     background: var(--legal-paper);
