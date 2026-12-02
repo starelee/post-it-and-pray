@@ -6241,9 +6241,9 @@
   // checked/unchecked task re-lands below the divider (toggleTask).
   let moveHighlight = null;
 
-  // draft: 등록 전 입력창에서 마우스로 미리 정해둔 긴급/날짜/하위 항목
-  // ({ urgent, scheduledDate, subtasks: string[] }) — 새 항목 입력창의 draft
-  // 컨트롤(아래 [data-newtask] 와이어링)에서 넘어옴.
+  // draft: 등록 전 입력창에서 마우스로 미리 정해둔 긴급/날짜/메모/하위 항목
+  // ({ urgent, scheduledDate, deadline, note, subtasks: string[] }) — 새 항목
+  // 입력창의 draft 컨트롤(아래 [data-newtask] 와이어링)에서 넘어옴.
   const ADD_TO_LABEL = { today: 'gotta do에', waiting: 'waiting에', someday: 'someday에', scheduled: 'pray later에' };
 
   function addTask(boardId, text, draft, forceToast) {
@@ -6257,6 +6257,11 @@
       subtasks: (draft && draft.subtasks || []).map((t, i) => ({ id: Date.now() + i, text: t, done: false }))
     };
     if (draft && draft.deadline) task.deadline = draft.deadline;
+    // 메모는 기존 항목의 📝와 같은 필드. 비어 있으면 붙이지 않음(normalizeTasks와 같음).
+    if (draft && typeof draft.note === 'string') {
+      const note = draft.note.trim().slice(0, NOTE_MAX);
+      if (note) task.note = note;
+    }
     lastAddedTaskId[boardId] = task.id;
     // 등록한 자리가 지금 안 보이면(접힌 구역, 날짜로 다른 보드행, focus 화면) 등록됐다고 알림.
     // 날짜 없이 입력창이 있는 보드에 그대로 등록한 경우는 눈에 보이니 생략.
@@ -6438,6 +6443,7 @@
     let draftUrgent = false;
     let draftDueDate = '';
     let draftDeadline = '';
+    let draftNote = '';
     let draftSubtasks = [];
 
     // draftControls를 add-row 안에 같이 두면 opacity로 숨겨도 flex 공간은
@@ -6474,6 +6480,67 @@
     subtaskToggle.setAttribute('aria-label', '하위 항목 추가');
     subtaskToggle.textContent = '➕️';
     draftControls.appendChild(subtaskToggle);
+
+    // 기존 항목 아이콘 줄과 같은 자리(❗️ ➕ 📝 📅). 칸은 입력줄 래퍼 안에 둬서
+    // 메모를 치는 동안에도 아이콘 줄이 포커스와 함께 열려 있게 함.
+    const noteBtn = document.createElement('button');
+    noteBtn.type = 'button';
+    noteBtn.className = 'note-btn';
+    noteBtn.setAttribute('aria-label', '메모 추가');
+    noteBtn.textContent = '📝';
+    draftControls.appendChild(noteBtn);
+
+    const noteBadge = document.createElement('span');
+    noteBadge.className = 'note-badge';
+    noteBadge.hidden = true;
+    noteBadge.textContent = '메모';
+    noteBadge.setAttribute('role', 'button');
+    noteBadge.tabIndex = 0;
+    noteBadge.setAttribute('aria-label', '메모 수정');
+
+    const noteRow = document.createElement('div');
+    noteRow.className = 'draft-note-row';
+    noteRow.hidden = true;
+    const noteArea = document.createElement('textarea');
+    noteArea.className = 'note-textarea';
+    noteArea.rows = 3;
+    noteArea.maxLength = NOTE_MAX;
+    noteArea.placeholder = '메모...';
+    noteArea.setAttribute('aria-label', '메모');
+    noteRow.appendChild(noteArea);
+    addRowWrap.appendChild(noteRow);
+
+    function syncDraftNote() {
+      draftNote = noteArea.value;
+      const has = !!draftNote.trim();
+      // 칸이 열려 있는 동안에는 알약을 숨겨 첫 글자에 입력줄이 밀리지 않게 함.
+      // 칸을 접으면, 내용이 있을 때만 날짜 알약과 같은 `메모`가 입력줄에 남음.
+      noteBadge.hidden = !(has && noteRow.hidden);
+      noteBtn.classList.toggle('draft-active', has);
+      noteBtn.setAttribute('aria-label', has ? '메모 수정' : '메모 추가');
+    }
+
+    function toggleDraftNote() {
+      const open = noteRow.hidden;
+      noteRow.hidden = !open;
+      syncDraftNote();
+      if (open) {
+        noteArea.focus();
+        const n = noteArea.value.length;
+        noteArea.setSelectionRange(n, n);
+      }
+    }
+
+    noteArea.addEventListener('input', syncDraftNote);
+    noteBtn.addEventListener('click', toggleDraftNote);
+    noteBadge.addEventListener('mousedown', (e) => e.preventDefault());
+    noteBadge.addEventListener('click', toggleDraftNote);
+    noteBadge.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleDraftNote();
+      }
+    });
 
     // waiting은 "회신 예정일"(replyDate) — 등록해도 waiting에 남음.
     let dateBtn = null;
@@ -6610,6 +6677,9 @@
       }
     }
 
+    // 날짜·마감 알약 다음에 붙여서, 등록된 항목과 같은 순서(날짜, 마감, 메모)로 보이게.
+    addRow.appendChild(noteBadge);
+
     const subtaskChips = document.createElement('ul');
     subtaskChips.className = 'subtask-list';
     subtaskChips.hidden = true;
@@ -6675,17 +6745,18 @@
     subtaskRow.appendChild(subtaskInput);
     insertAfterAddRow(subtaskRow);
 
-    // 등록 직전에 초안(긴급/날짜/하위 항목)을 addTask로 넘기고, 등록 후엔
+    // 등록 직전에 초안(긴급/날짜/메모/하위 항목)을 addTask로 넘기고, 등록 후엔
     // 다음 입력을 위해 전부 원상태로 되돌림 — Enter, "+" 클릭, Alt+D/E
     // 선등록 전부 이 한 곳을 거쳐가게 해서 초안 처리가 한 군데로 모임.
     function commitDraft() {
       const trimmed = input.value.trim();
       if (!trimmed) return false;
-      addTask(boardId, input.value, { urgent: draftUrgent, scheduledDate: draftDueDate, deadline: draftDeadline, subtasks: draftSubtasks });
+      addTask(boardId, input.value, { urgent: draftUrgent, scheduledDate: draftDueDate, deadline: draftDeadline, note: noteArea.value, subtasks: draftSubtasks });
       input.value = '';
       draftUrgent = false;
       draftDueDate = '';
       draftDeadline = '';
+      draftNote = '';
       if (deadlineDraftBadge) deadlineDraftBadge.hidden = true;
       if (deadlineDraftField) deadlineDraftField.clear();
       draftSubtasks = [];
@@ -6694,10 +6765,30 @@
       if (dateBadge) dateBadge.hidden = true;
       if (dateInput) dateInput.value = '';
       if (dateRow) dateRow.hidden = true;
+      noteArea.value = '';
+      noteRow.hidden = true;
+      noteBadge.hidden = true;
+      noteBtn.classList.remove('draft-active');
+      noteBtn.setAttribute('aria-label', '메모 추가');
       subtaskRow.hidden = true;
       renderDraftSubtasks();
       return true;
     }
+
+    // 메모 칸의 Enter는 줄바꿈(기존 메모 모달과 같음). Shift+Enter는 제목이 있을 때 등록.
+    // Esc는 적은 메모를 지우지 않고 칸만 접고 제목으로 돌아감.
+    noteArea.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        commitDraft();
+        input.focus();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        noteRow.hidden = true;
+        syncDraftNote();
+        input.focus();
+      }
+    });
 
     // "+" 버튼 — 지금까지는 Enter로만 등록할 수 있어서 마우스만으로는
     // 새 항목을 넣을 방법이 아예 없었음.
