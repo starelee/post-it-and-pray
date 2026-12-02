@@ -3163,6 +3163,11 @@
     transform: scale(1.15);
   }
 
+  /* 메모를 미리 적어 둔 상태 — 긴급 버튼의 draft-active처럼 흐림만 풂 */
+  .note-btn.draft-active {
+    opacity: 1;
+  }
+
   .group-btn,
   .ungroup-btn {
     flex: 0 0 auto;
@@ -3528,6 +3533,22 @@
     opacity: 1;
     margin-top: 6px;
     transition-delay: var(--expand-delay);
+  }
+
+  /* 등록 전 메모 칸 — 날짜 행과 같은 들여쓰기. 기본 3줄이고 길면 칸 안에서 스크롤. */
+  .draft-note-row {
+    padding: 6px 0 2px 28px;
+  }
+
+  .draft-note-row[hidden] {
+    display: none;
+  }
+
+  .draft-note-row .note-textarea {
+    margin-top: 0;
+    /* 16px 미만이면 모바일 사파리가 포커스 때 화면을 확대해 카드가 흔들림 */
+    font-size: 16px;
+    line-height: 1.45;
   }
 
   .plus {
