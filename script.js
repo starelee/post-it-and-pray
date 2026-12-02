@@ -383,44 +383,67 @@
       if (dayStartOpen) closeDayStart();
       archivePanelEl.classList.add('open');
       renderUpcoming();
-      syncArchivePanelRoom();
+      placeArchivePanel();
     } else {
       closeArchivePanel();
     }
   }
 
   function closeArchivePanel() {
-    archivePanelEl.style.removeProperty('--nmp-room');
     archivePanelEl.classList.remove('open');
+    // 닫히는 동안에는 줄 위에 둔 채로 접히게 두고, 다 접힌 뒤에 자리를 비운다.
+    const panel = archivePanelEl;
+    const clear = () => {
+      if (!panel.classList.contains('open')) clearArchivePanelPlace();
+    };
+    panel.addEventListener('transitionend', clear, { once: true });
+    setTimeout(clear, 400);
   }
 
-  // 패드는 보드 맨 위(top: 0)에 뜨고, 내용이 길면 90vh까지 내려와 pray later
-  // 맨 아래 "not my problem... yet" 줄을 덮는다. 그 줄이 보일 때만 이 패드의
-  // 최대 높이를 줄 위에서 끊는다. 검색·하루 시작하기 패드에는 넣지 않는다.
-  // 위치는 저장되지 않는다(드래그로 옮기는 기능 없음). 접혀 있어 줄이 없으면
-  // 변수를 비워 90vh를 유지한다.
-  function syncArchivePanelRoom() {
+  function clearArchivePanelPlace() {
+    archivePanelEl.classList.remove('nmp-placed');
+    archivePanelEl.style.removeProperty('--nmp-top');
+    archivePanelEl.style.removeProperty('--nmp-max');
+  }
+
+  // 패드는 기본이 보드 맨 위(top: 0)라, 페이지가 길면 줄을 누른 자리가 화면 아래에
+  // 있어서 패드가 화면 밖에 열린다. 줄이 펼쳐져 있을 때만 이 패드를 그 줄 바로 위,
+  // 지금 보이는 화면 안에 둔다. 줄 위 공간이 좁으면 그 높이에서 끊고 안에서 스크롤한다.
+  // 검색·하루 시작하기 패드에는 넣지 않는다. 위치는 저장하지 않는다.
+  function placeArchivePanel() {
     if (!archivePanelEl.classList.contains('open')) {
-      archivePanelEl.style.removeProperty('--nmp-room');
+      clearArchivePanelPlace();
       return;
     }
     const btn = upcomingOpenBtn;
     if (!btn || btn.hidden || btn.getClientRects().length === 0) {
-      archivePanelEl.style.removeProperty('--nmp-room');
+      clearArchivePanelPlace();
       return;
     }
     const wrap = archivePanelEl.parentElement;
     if (!wrap) return;
-    const gap = 20; // 패드 그림자가 줄 글자를 가리지 않게
-    const room = Math.round(btn.getBoundingClientRect().top - wrap.getBoundingClientRect().top - gap);
-    if (room < 1) {
-      archivePanelEl.style.removeProperty('--nmp-room');
-      return;
+    const gap = 20; // 패드 그림자가 줄 글자를 덮지 않게
+    const viewMargin = 8;
+    let btnRect = btn.getBoundingClientRect();
+    // 줄이 화면 맨 위에 붙어 있으면 패드가 너무 납작해진다. 스크롤 여유가 있을 때만
+    // 줄을 조금만 내려 패드가 들어갈 자리를 만든다. 사용자가 직접 찾을 필요는 없다.
+    const minRoom = 120;
+    const need = viewMargin + gap + minRoom - btnRect.top;
+    if (need > 0 && window.scrollY > 0) {
+      window.scrollBy(0, -Math.min(window.scrollY, need));
+      btnRect = btn.getBoundingClientRect();
     }
-    const next = room + 'px';
-    if (archivePanelEl.style.getPropertyValue('--nmp-room') !== next) {
-      archivePanelEl.style.setProperty('--nmp-room', next);
-    }
+    const available = Math.round(btnRect.top - viewMargin - gap);
+    const maxH = Math.max(1, Math.min(Math.max(available, 1), Math.round(window.innerHeight * 0.9)));
+    const prevTransition = archivePanelEl.style.transition;
+    archivePanelEl.style.transition = 'none';
+    archivePanelEl.style.setProperty('--nmp-max', maxH + 'px');
+    archivePanelEl.classList.add('nmp-placed');
+    const height = archivePanelEl.offsetHeight;
+    const top = Math.round(btnRect.top - wrap.getBoundingClientRect().top - gap - height);
+    archivePanelEl.style.setProperty('--nmp-top', top + 'px');
+    void archivePanelEl.offsetHeight;
+    archivePanelEl.style.transition = prevTransition;
   }
 
   if (upcomingOpenBtn) upcomingOpenBtn.addEventListener('click', () => {
@@ -4232,10 +4255,10 @@
       hint.className = 'empty-hint';
       hint.textContent = '아직, 없음';
       archiveUpcomingEl.appendChild(hint);
-      return;
+    } else {
+      items.forEach(task => archiveUpcomingEl.appendChild(renderUpcomingItem(task)));
     }
-
-    items.forEach(task => archiveUpcomingEl.appendChild(renderUpcomingItem(task)));
+    if (archivePanelEl.classList.contains('open')) placeArchivePanel();
   }
 
   function renderUpcomingItem(task) {
@@ -8318,7 +8341,7 @@
     if (screenEl.style.getPropertyValue('--screen-top') !== top + 'px') {
       screenEl.style.setProperty('--screen-top', top + 'px');
     }
-    syncArchivePanelRoom();
+    placeArchivePanel();
   }
   if (screenEl && 'ResizeObserver' in window) new ResizeObserver(updateScreenTop).observe(boardRowEl);
   window.addEventListener('resize', updateScreenTop);
