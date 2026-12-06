@@ -36,6 +36,10 @@
   const HAPTIC_THROTTLE_MS = 80;      // 이 안에 연달아 불리면 무시(탭+알림이 한꺼번에 울리지 않게)
   // ── 동기화
   const CLOUD_PUSH_DEBOUNCE = 800;    // 저장이 몰릴 때 한 번에 묶어서 클라우드로 올리기까지
+  // 로그인 메뉴는 세션 콜백을 기다리다가 비면 통째로 숨는다(style.css의 .auth-row:empty).
+  // 토큰 갱신이 길어져도 그 자리가 비지 않게, 이 시간이 지나도 콜백이 없으면 'Google로 로그인'을 보여 줌.
+  // 그 뒤에 세션이 확인되면 실제 상태(이메일+로그아웃 또는 로그인)로 다시 바꿈.
+  const AUTH_UI_WAIT_MS = 8000;
   // hover가 없는 기기(손가락)인지 — 이벤트 시점에 확인(기기/모드가 바뀔 수 있어서).
   const isTouchOnly = () => !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
   // 손가락 기기에서 살짝 진동. 동작 줄이기 설정이면 안 함.
@@ -2259,15 +2263,28 @@
   // supabase가 탭으로 돌아올 때마다 같은 로그인 상태로 이벤트를 또 보내는데, 그때마다 헤더의 로그인
   // 영역을 지웠다 다시 그리면 화면이 깜빡이며 "새로고침"처럼 보임 — 같은 상태면 그대로 둠.
   let renderedAuthKey = null;
+  // onAuthStateChange는 initialize()(저장된 세션의 토큰 갱신 포함)가 끝난 뒤에야 INITIAL_SESSION을 보낸다.
+  // 그때까지 #authRow는 비어 있고, 메뉴 CSS가 빈 줄을 숨겨서 로그인/로그아웃이 없는 것처럼 보인다.
+  let authStateKnown = false;
+  function renderAuthPending() {
+    if (!authRowEl || authStateKnown) return;
+    renderedAuthKey = 'pending';
+    authRowEl.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.className = 'auth-btn';
+    btn.type = 'button';
+    btn.disabled = true;
+    btn.textContent = '로그인 확인 중…';
+    authRowEl.appendChild(btn);
+  }
   function renderAuthUI(user) {
     if (!authRowEl) return;
     const key = user ? 'u:' + user.id + ':' + (user.email || '') : 'guest';
     if (key === renderedAuthKey && authRowEl.childNodes.length) return;
     renderedAuthKey = key;
     authRowEl.innerHTML = '';
-    if (!cloudClient) return;
 
-    if (user) {
+    if (user && cloudClient) {
       const span = document.createElement('span');
       span.className = 'auth-user';
       span.textContent = user.email || '로그인됨';
@@ -2286,6 +2303,7 @@
       btn.type = 'button';
       btn.textContent = 'Google로 로그인';
       btn.addEventListener('click', () => {
+        if (!cloudClient) return;
         cloudClient.auth.signInWithOAuth({
           provider: 'google',
           // Never window.location.href here — if a previous login's
@@ -2319,6 +2337,7 @@
   }
 
   async function handleAuthChange(session) {
+    authStateKnown = true;
     const user = session && session.user ? session.user : null;
     gcalHint = (user && user.email) || '';
     // 로그인 계정이 바뀌면 이전 계정의 캘린더 토큰이 남아 있지 않게 비움(직접 고른 계정이 있으면 그대로 둠)
@@ -2342,9 +2361,17 @@
   }
 
   if (cloudClient) {
+    // 콜백 전에 메뉴를 열어도 로그인 자리가 비어 보이지 않게 바로 표시한다.
+    renderAuthPending();
     cloudClient.auth.onAuthStateChange((_event, session) => {
       handleAuthChange(session);
     });
+    // 갱신이 멈추거나 콜백이 안 오면 로그인을 막지 않는다. 나중에 세션이 오면 handleAuthChange가 덮어씀.
+    setTimeout(() => {
+      if (!authStateKnown) renderAuthUI(null);
+    }, AUTH_UI_WAIT_MS);
+  } else {
+    renderAuthUI(null);
   }
 
   let boards = null; // 지금 열어 둔 프로젝트(+ 공통 루팡) — 바로 아래 applyStore가 채움
@@ -10950,7 +10977,7 @@
     menu.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
     positionHeaderMenu(menu);
-    const first = menu.querySelector('.is-current, button');
+    const first = menu.querySelector('.is-current, button:not(:disabled)');
     if (first) first.focus({ preventScroll: true });
   }
 
