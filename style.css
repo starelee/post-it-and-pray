@@ -2308,7 +2308,7 @@
     padding: 2px 6px;
   }
 
-  /* 마감일이 오늘인 항목 — 긴급(빨강)과 같은 방식이되 파란색으로 구분.
+  /* 마감일이 오늘·지난 항목 — 긴급(빨강)과 같은 방식이되 파란색으로 구분.
      긴급이 같이 켜져 있으면 긴급 색이 우선함. */
   .task-item.deadline-today:not(.urgent) .task-row {
     background: var(--deadline-today-bg);
