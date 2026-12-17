@@ -119,6 +119,8 @@
     --accent: #e2727e;
     --urgent: #d43d3d;
     --urgent-bg: rgba(212, 61, 61, 0.1);
+    --deadline-today: #2f5fd0;
+    --deadline-today-bg: rgba(47, 95, 208, 0.12);
     --tape: rgba(255, 255, 255, 0.6);
     --tape-edge: rgba(255, 255, 255, 0.25);
     --divider: #cdbd7c;
@@ -166,6 +168,8 @@
       --accent: #e8919b;
       --urgent: #ff6b6b;
       --urgent-bg: rgba(255, 107, 107, 0.14);
+      --deadline-today: #7aa7ff;
+      --deadline-today-bg: rgba(122, 167, 255, 0.16);
       --tape: rgba(255, 255, 255, 0.14);
       --tape-edge: rgba(255, 255, 255, 0.05);
       --divider: #5c5537;
@@ -198,6 +202,8 @@
     --accent: #e8919b;
     --urgent: #ff6b6b;
     --urgent-bg: rgba(255, 107, 107, 0.14);
+    --deadline-today: #7aa7ff;
+    --deadline-today-bg: rgba(122, 167, 255, 0.16);
     --tape: rgba(255, 255, 255, 0.14);
     --tape-edge: rgba(255, 255, 255, 0.05);
     --divider: #5c5537;
@@ -2302,6 +2308,15 @@
     padding: 2px 6px;
   }
 
+  /* 마감일이 오늘인 항목 — 긴급(빨강)과 같은 방식이되 파란색으로 구분.
+     긴급이 같이 켜져 있으면 긴급 색이 우선함. */
+  .task-item.deadline-today:not(.urgent) .task-row {
+    background: var(--deadline-today-bg);
+    border-radius: 4px;
+    margin: -2px -6px;
+    padding: 2px 6px;
+  }
+
   /* ❗는 색 있는 이모지라 CSS color가 안 먹혀서, 꺼짐/켜짐을 예전처럼
      다른 색으로 구분할 수 없음 — 대신 항상 같은 ❗를 쓰고 꺼져 있을 땐
      grayscale + 낮은 opacity로 흐리게, 켜지면 filter를 풀어 원래 빨간
@@ -2549,6 +2564,10 @@
 
   .task-item.urgent .task-text {
     color: var(--urgent);
+  }
+
+  .task-item.deadline-today:not(.urgent) .task-text {
+    color: var(--deadline-today);
   }
 
   .task-item.urgent.done .task-text {
@@ -3064,6 +3083,11 @@
   }
 
   .deadline-badge.deadline-over {
+    font-weight: 600;
+  }
+
+  .task-item.deadline-today .deadline-badge {
+    color: var(--deadline-today);
     font-weight: 600;
   }
 
@@ -3799,6 +3823,8 @@
       --accent: #e2727e;
       --urgent: #d43d3d;
       --urgent-bg: rgba(212, 61, 61, 0.1);
+      --deadline-today: #2f5fd0;
+      --deadline-today-bg: rgba(47, 95, 208, 0.12);
       --divider: #cdbd7c;
       --input-line: #d8c98f;
       --focus-box-border: rgba(105, 45, 30, 0.4);
@@ -3823,6 +3849,8 @@
     --accent: #e2727e;
     --urgent: #d43d3d;
     --urgent-bg: rgba(212, 61, 61, 0.1);
+    --deadline-today: #2f5fd0;
+    --deadline-today-bg: rgba(47, 95, 208, 0.12);
     --divider: #cdbd7c;
     --input-line: #d8c98f;
     --focus-box-border: rgba(105, 45, 30, 0.4);

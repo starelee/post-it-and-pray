@@ -3567,7 +3567,9 @@
   function renderItem(boardId, task, opts) {
     opts = opts || {};
     const li = document.createElement('li');
-    li.className = 'task-item' + (task.done ? ' done' : '') + (task.urgent ? ' urgent' : '');
+    li.className = 'task-item' + (task.done ? ' done' : '') + (task.urgent ? ' urgent' : '')
+      // 마감일이 오늘인 항목은 긴급(빨강)과 구분되는 파란 강조 — 완료된 항목은 제외
+      + (!task.done && task.deadline === todayStr() && DEADLINE_BOARD_IDS.includes(boardId) ? ' deadline-today' : '');
     if (urgentFlash && urgentFlash.id === task.id) {
       li.className += urgentFlash.mode === 'in' ? ' urgent-flash-in' : ' urgent-flash-out';
       urgentFlash = null;
