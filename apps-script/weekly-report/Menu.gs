@@ -11,5 +11,6 @@ function onOpen() {
     .addItem('렌더링 - 주간보고 갱신', 'renderWeeklyReport')
     .addSeparator()
     .addItem('정비 - 팀룸 워터마크 초기화(행 삭제 아님)', 'resetTeamroomWatermarks')
+    .addItem('정비 - 캘린더 완료/예정 상태 재계산(행 삭제 아님)', 'fixCalendarPastFutureStatus')
     .addToUi();
 }

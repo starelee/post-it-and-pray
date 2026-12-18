@@ -3,6 +3,10 @@
 // 귀속시키고 날짜근거를 '추정'으로 남긴다 — 근거 낮음 표시를 여기서 함께 한다.
 // 이름에 밑줄을 붙이면 Apps Script가 '비공개'로 취급해 실행 드롭다운과 메뉴 호출 대상에서
 // 빠질 수 있어 일부러 밑줄 없이 둔다(내부 헬퍼 함수들은 그대로 _ 유지).
+// '이관(moved)' 여부는 post-it API에 별도 필드가 있는 게 아니라, 카드가 지금 어느 보드에
+// 있는지(=이 함수가 받는 board 인자) 그 자체가 그 정보다 — 카드가 현재 someday(언젠가) 보드에
+// 있으면 '실제로 하기로 한 일'에서 빠진 상태이므로, 완료 표시가 남은 하위항목이 있어도 '완료
+// 실적'으로 세지 않는다(아래 buildPostitRows_).
 function collectPostit() {
   var cfg = getConfig_();
   if (!cfg.postitApiKey) {
@@ -48,7 +52,9 @@ function buildPostitRows_(task, board) {
   var project = task.projectName || '';
   var todayStr = Utilities.formatDate(collectedAt, 'Asia/Seoul', 'yyyy-MM-dd');
 
-  // 하위항목 완료 = 완료일 실적 (브리핑 핵심 로직 1)
+  // 하위항목 완료 = 완료일 실적 (브리핑 핵심 로직 1). 단, 카드가 지금 someday(언젠가) 보드에
+  // 있으면 '이관'된 것이라 완료 실적으로 세지 않는다 — 행 자체는 그대로 남기되(삭제 아님)
+  // 상태를 '보류'로 남겨서 병합 단계가 기본 포함(Y)으로 치지 않게 한다.
   if (task.subtasks && task.subtasks.length) {
     task.subtasks.forEach(function (st) {
       if (!st.done) return;
@@ -63,7 +69,7 @@ function buildPostitRows_(task, board) {
         text: task.text + ' - ' + st.text,
         categoryHint: '',
         project: project,
-        status: '활성'
+        status: board === 'someday' ? '보류' : '활성'
       });
     });
   }
@@ -79,7 +85,7 @@ function buildPostitRows_(task, board) {
       text: task.text,
       categoryHint: '',
       project: project,
-      status: '활성'
+      status: board === 'someday' ? '보류' : '활성'
     });
   } else if (board === 'waiting' || board === 'scheduled' || board === 'someday') {
     // 대기/예정 스냅샷 — 완료 전까지 상태만 갱신(매일 upsert로 최신 내용 유지)
