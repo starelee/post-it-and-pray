@@ -123,11 +123,14 @@ function resetTeamroomWatermarks() {
 }
 
 // 수집로그 마지막 행에서 해당 소스의 워터마크를 찾는다.
+// '0'으로 리셋한 워터마크가 시트에 저장되면서 숫자 0으로 바뀌어(문자열이 아니라) truthy
+// 체크(`data[i][5]`)에 걸러져 과거의 다른(진짜) 워터마크로 건너뛰던 버그가 있었다 — 0도
+// 유효한 값으로 보도록 빈 문자열/미기록일 때만 건너뛰게 고쳤다.
 function getLastWatermark_(source) {
   var sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.COLLECT_LOG);
   var data = sheet.getDataRange().getValues();
   for (var i = data.length - 1; i >= 1; i--) {
-    if (data[i][1] === source && data[i][5]) {
+    if (data[i][1] === source && data[i][5] !== '' && data[i][5] != null) {
       return data[i][5];
     }
   }

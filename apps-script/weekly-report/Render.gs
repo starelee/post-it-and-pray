@@ -27,10 +27,7 @@ function renderWeeklyReport() {
     var name = row[col['확정 업무명']];
     if (name) text = String(name) + (text ? ' - ' + text : '');
 
-    var dateVal = row[col['날짜']];
-    var dateStr = dateVal ? Utilities.formatDate(new Date(dateVal), 'Asia/Seoul', 'yyyy-MM-dd') : '';
-    // 날짜 열이 이미 'YYYY-MM-DD' 문자열인 경우(시트가 문자열로 저장한 경우)도 그대로 받아준다.
-    if (typeof dateVal === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateVal)) dateStr = dateVal.slice(0, 10);
+    var dateStr = normalizeDateStr_(row[col['날짜']]);
 
     entries.push({
       category: category,

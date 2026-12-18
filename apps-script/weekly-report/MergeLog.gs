@@ -3,7 +3,15 @@
 // 격리된 행(원천_로그 상태=격리)은 업무 로그로 넘기지 않는다.
 // 포함 Y/N 기본값: post-it과 캘린더(🌶Schedule 일정=전부 업무로 확인받음)는 Y, 팀룸은
 // 라벨만으로 완료를 판정하지 않는다는 원칙 때문에 사람이 확인하기 전까지 빈 값(후보).
+//
+// 캘린더 소스는 수집기 자체가 "이번 주 월~다음 주 금"만 읽으므로, 병합도 같은 범위로 맞춘다 —
+// 수집 범위를 좁히기 전(±14일)에 이미 들어온 범위 밖 옛 캘린더 행이 계속 병합되며 일일_업무로그에
+// '완료'/'예정'으로 남는 걸 막기 위함(행 자체는 원천_로그에서 지우지 않음, 병합만 건너뜀).
 function mergeToDailyLog() {
+  var now = new Date();
+  var calWindowStart = mondayOfWeek_(now);
+  var calWindowEnd = addDays_(calWindowStart, 11);
+
   var srcSheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.SOURCE_LOG);
   var dstSheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.DAILY_LOG);
 
@@ -32,8 +40,13 @@ function mergeToDailyLog() {
     var sourceKey = row[scol['소스키']];
     var source = row[scol['소스']];
     var text = row[scol['원본텍스트(요약)']] || '';
-    var rawDate = row[scol['원본날짜']];
+    var rawDate = normalizeDateStr_(row[scol['원본날짜']]);
     var dateBasis = row[scol['날짜근거']];
+
+    // 캘린더 소스는 수집기가 읽는 범위(이번 주 월~다음 주 금) 밖이면 병합하지 않는다
+    // (범위를 좁히기 전에 들어온 옛 행이 계속 '완료'/'예정'으로 남는 걸 막음).
+    if (source === 'calendar' && !inDateRange_(rawDate, calWindowStart, calWindowEnd)) continue;
+
     var type = statusToType_(status);
     var category = guessCategory_(text);
     var defaultInclude = (source === 'postit' || source === 'calendar') ? 'Y' : '';
@@ -46,6 +59,17 @@ function mergeToDailyLog() {
       dstSheet.getRange(existingRow, dcol['카테고리(자동)'] + 1).setValue(category);
       dstSheet.getRange(existingRow, dcol['내용(자동)'] + 1).setValue(text);
       dstSheet.getRange(existingRow, dcol['날짜근거'] + 1).setValue(dateBasis || '');
+
+      // 포함 Y/N이 비어 있고 다른 수동 칸도 전부 비어 있으면(=사람이 아직 손댄 적 없는 행)
+      // 현재 소스 기준 기본값으로 한 번만 채운다. 수동 칸에 뭐라도 적혀 있으면 절대 건드리지 않음.
+      // (이미 메모리에 읽어둔 dstData에서 판단 — 추가 getRange 호출 없이)
+      var existingRowValues = dstData[existingRow - 1];
+      var manualTouched = ['확정 업무명', '확정카테고리', '확정 내용', '메모'].some(function (h) {
+        return existingRowValues[dcol[h]] !== '';
+      });
+      if (!manualTouched && existingRowValues[dcol['포함 Y/N']] === '' && defaultInclude) {
+        dstSheet.getRange(existingRow, dcol['포함 Y/N'] + 1).setValue(defaultInclude);
+      }
     } else {
       var newRow = new Array(dstHeader.length).fill('');
       newRow[dcol['날짜']] = rawDate;
