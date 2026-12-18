@@ -6,5 +6,10 @@ function onOpen() {
     .addItem('수집 - post-it', 'collectPostit')
     .addItem('수집 - 캘린더', 'collectCalendar')
     .addItem('수집 - 팀룸', 'collectTeamroom')
+    .addSeparator()
+    .addItem('병합 - 일일 업무로그', 'mergeToDailyLog')
+    .addItem('렌더링 - 주간보고 갱신', 'renderWeeklyReport')
+    .addSeparator()
+    .addItem('정비 - 팀룸 워터마크 초기화(행 삭제 아님)', 'resetTeamroomWatermarks')
     .addToUi();
 }
