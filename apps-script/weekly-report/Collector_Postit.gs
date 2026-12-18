@@ -18,6 +18,9 @@ function collectPostit() {
   var rows = [];
   var failed = false;
   var reason = '';
+  var now = new Date();
+  var thisMonday = mondayOfWeek_(now);
+  var thisFriday = addDays_(thisMonday, 4);
 
   boards.forEach(function (board) {
     try {
@@ -33,7 +36,7 @@ function collectPostit() {
       }
       var json = JSON.parse(res.getContentText());
       (json.tasks || []).forEach(function (task) {
-        rows = rows.concat(buildPostitRows_(task, board));
+        rows = rows.concat(buildPostitRows_(task, board, thisMonday, thisFriday));
       });
     } catch (e) {
       failed = true;
@@ -46,11 +49,12 @@ function collectPostit() {
   logCollectRun_('postit', rows.length, failed, reason, new Date().toISOString());
 }
 
-function buildPostitRows_(task, board) {
+function buildPostitRows_(task, board, thisMonday, thisFriday) {
   var out = [];
   var collectedAt = new Date();
   var project = task.projectName || '';
   var todayStr = Utilities.formatDate(collectedAt, 'Asia/Seoul', 'yyyy-MM-dd');
+  var hasDoneSubtask = !!(task.subtasks && task.subtasks.some(function (st) { return st.done; }));
 
   // 하위항목 완료 = 완료일 실적 (브리핑 핵심 로직 1). 단, 카드가 지금 someday(언젠가) 보드에
   // 있으면 '이관'된 것이라 완료 실적으로 세지 않는다 — 행 자체는 그대로 남기되(삭제 아님)
@@ -74,8 +78,10 @@ function buildPostitRows_(task, board) {
     });
   }
 
-  // 카드 자체가 완료된 경우(하위항목 유무와 무관하게 부모 카드 자체의 완료 실적)
-  if (task.done) {
+  // 카드 자체가 완료된 경우의 실적. 단, 완료된 하위항목이 하나라도 있으면 그 줄들이 이미 위에서
+  // "상위 제목 - 하위1, 하위2, ..." 한 줄로 렌더러(Render.gs)에서 합쳐지므로, 부모 카드 완료를
+  // 또 별도 줄로 안 붙인다(상위 카드 이름이 중복 표시되는 문제 — 2026-12-18 보고 수정).
+  if (task.done && !hasDoneSubtask) {
     out.push({
       sourceKey: String(task.id),
       source: 'postit',
@@ -87,8 +93,26 @@ function buildPostitRows_(task, board) {
       project: project,
       status: board === 'someday' ? '보류' : '활성'
     });
-  } else if (board === 'waiting' || board === 'scheduled' || board === 'someday') {
-    // 대기/예정 스냅샷 — 완료 전까지 상태만 갱신(매일 upsert로 최신 내용 유지)
+  } else if (!task.done && board === 'waiting') {
+    // 대기 스냅샷 — 완료 전까지 상태만 갱신(매일 upsert로 최신 내용 유지). waiting 보드 카드는
+    // post-it API상 scheduledDate가 존재하지 않는 필드라(SCHEMA.md) 날짜 없이 '진행중' 번호
+    // 목록으로 표시된다. 이번 주 활동(하위 완료·수정·마감일)이 전혀 없는 오래된 열린 카드는
+    // "미뤄두기만 한 안건"일 수 있어 카테고리후보를 '분류 필요'로 남긴다 — 행을 숨기거나 지우지
+    // 않고, 렌더러가 평소 카테고리 '진행' 목록 대신 맨 아래 [분류 필요] 섹션으로 보내게 하는
+    // 신호일 뿐이다(MergeLog.gs가 읽어서 카테고리(자동)에 반영).
+    out.push({
+      sourceKey: String(task.id),
+      source: 'postit',
+      collectedAt: collectedAt,
+      rawDate: '',
+      dateBasis: '',
+      text: task.text,
+      categoryHint: isActiveThisWeek_(task, thisMonday, thisFriday) ? '' : '분류 필요',
+      project: project,
+      status: '대기'
+    });
+  } else if (!task.done && (board === 'scheduled' || board === 'someday')) {
+    // 예정 스냅샷 — 완료 전까지 상태만 갱신(매일 upsert로 최신 내용 유지)
     out.push({
       sourceKey: String(task.id),
       source: 'postit',
@@ -98,9 +122,22 @@ function buildPostitRows_(task, board) {
       text: task.text,
       categoryHint: '',
       project: project,
-      status: board === 'waiting' ? '대기' : '예정'
+      status: '예정'
     });
   }
 
   return out;
+}
+
+// waiting 카드가 이번 주에 실제로 움직였는지(하위항목 완료·수정·마감일 중 하나라도 이번 주
+// 범위면 활동 있음) — 전부 아니면 "미뤄두기만 한" 오래된 카드로 보고 분류후보를 '분류 필요'로
+// 남긴다(buildPostitRows_ 참고). updatedAt은 post-it API 문서(API.md)상 "미루기만으로는
+// 안 올라감"이라 오직 실제 내용 변경만 활동으로 잡힌다.
+function isActiveThisWeek_(task, monday, friday) {
+  if (task.updatedAt && inDateRange_(String(task.updatedAt).slice(0, 10), monday, friday)) return true;
+  if (task.deadline && inDateRange_(String(task.deadline).slice(0, 10), monday, friday)) return true;
+  if (task.subtasks && task.subtasks.some(function (st) {
+    return st.done && st.doneAt && inDateRange_(String(st.doneAt).slice(0, 10), monday, friday);
+  })) return true;
+  return false;
 }

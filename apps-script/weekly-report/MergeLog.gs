@@ -62,13 +62,17 @@ function mergeToDailyLog() {
 
     var rawDate = normalizeDateStr_(row[scol['원본날짜']]);
     var dateBasis = row[scol['날짜근거']];
+    var categoryHint = row[scol['카테고리후보']];
     var inCalWindow = source !== 'calendar' || inDateRange_(rawDate, calWindowStart, calWindowEnd);
 
     // 캘린더 소스가 수집기 범위 밖이고 일일_업무로그에 아예 없던 행이면 새로 추가하지 않는다.
     if (source === 'calendar' && !inCalWindow && !existingRow) continue;
 
     var type = statusToType_(status);
-    var category = guessCategory_(text);
+    // 카테고리후보가 '분류 필요'면(이번 주 활동 없는 오래된 waiting 카드 — Collector_Postit.gs
+    // 참고) 무조건 [분류 필요]로 보낸다. 아니면 키워드로 추측하고, 그마저 못 맞추면([기타]로
+    // 섣불리 넣지 않고) 역시 [분류 필요]로 보내 사람이 직접 카테고리를 정하게 한다.
+    var category = categoryHint === '분류 필요' ? UNSORTED_CATEGORY_ : (guessCategory_(text) || UNSORTED_CATEGORY_);
     var isLowConfidencePostit = source === 'postit' && String(dateBasis).indexOf('추정') === 0;
     var isDeferredPostit = source === 'postit' && status === '보류'; // someday로 이관된 카드의 완료 — 실적 아님
     // 물음표/물결 섞인 혼잣말성 문구("이게 최선임? (너무 많지 않음?..)" 등)나, 캘린더의 조율성
@@ -130,11 +134,16 @@ function statusToType_(status) {
 // 카테고리 자동 분류 — 어디까지나 초안이고, 틀리면 일일_업무로그의 '확정카테고리'에서 사람이
 // 고친다. 카테고리는 CATEGORY_ORDER([홍보]/[홈페이지]/[디자인]/[기타]) 4개 고정.
 var CATEGORY_KEYWORDS_ = [
-  { category: '[홈페이지]', keywords: ['홈페이지', '웹사이트', 'WAF', 'PMS', '어드민', '상담사페이지', '대출계산기', 'DB', '서버', '취약점', 'WEB-'] },
+  { category: '[홈페이지]', keywords: ['홈페이지', '웹사이트', 'WAF', 'PMS', '어드민', '상담사페이지', '대출계산기', 'DB', '서버', '취약점', 'WEB-', '게시글 업로드'] }, // '게시글 업로드'는 홈페이지 게시판에 올리는 작업 제목에 실제로 쓰는 표현(2026-12-18 확인)이라 추가
   { category: '[디자인]', keywords: ['디자인', '배너', '리플렛', '홍보물 디자인', '시안', '납품', '클립아트'] },
   { category: '[홍보]', keywords: ['홍보', '보도', '기자', '인터뷰', '기사', '언론', '점심'] } // '점심'은 🌶Schedule 캘린더의 매체 관계 점심 일정 제목에 실제로 들어가는 패턴(2026-12-18 확인)이라 추가
 ];
 
+// 못 맞추면 '[기타]'로 바로 넣지 않고 null을 돌려준다 — 호출부(MergeLog.gs의 mergeToDailyLog)가
+// [분류 필요]로 보내 사람이 직접 정하게 한다. "확실한 [기타]"는 아직 키워드 목록이 없으니, 실제로
+// 더 쌓이면 키워드를 추가하면 된다(예: '위탁업체 수정'처럼 홈페이지 업로드인지 애매한 건은 섣불리
+// 키워드로 안 넣었다 — post-it 데이터에 카테고리·태그 필드가 따로 없어서(API.md 확인) 제목
+// 키워드 매칭이 유일한 판별 근거다).
 function guessCategory_(text) {
   for (var i = 0; i < CATEGORY_KEYWORDS_.length; i++) {
     var entry = CATEGORY_KEYWORDS_[i];
@@ -142,5 +151,5 @@ function guessCategory_(text) {
       if (text.indexOf(entry.keywords[j]) !== -1) return entry.category;
     }
   }
-  return '[기타]';
+  return null;
 }

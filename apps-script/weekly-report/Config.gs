@@ -23,3 +23,9 @@ var SHEET_NAMES = {
 };
 
 var CATEGORY_ORDER = ['[홍보]', '[홈페이지]', '[디자인]', '[기타]'];
+
+// 고정 4개 카테고리에 속하지 않는 "맨 아래로 몰아두는" 칸 — 키워드로 분류가 불확실하거나
+// (guessCategory_가 못 맞춘 경우) 이번주 활동 없는 오래된 열린 카드(Collector_Postit.gs의
+// 카테고리후보='분류 필요')를 여기로 보낸다. CATEGORY_ORDER에는 넣지 않는다 — 4개 고정 순서는
+// 그대로 두고, 렌더링 때 그 뒤에 비어있지 않을 때만 추가로 붙인다(MergeLog.gs/Render.gs 참고).
+var UNSORTED_CATEGORY_ = '[분류 필요]';

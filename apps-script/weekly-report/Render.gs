@@ -55,10 +55,29 @@ function renderWeeklyReport() {
     return e.type === '예정' || e.type === '후보';
   });
 
-  var nextWeekItems = entries.filter(function (e) {
+  var nextWeekItemsRaw = entries.filter(function (e) {
     if (e.dateStr) return inDateRange_(e.dateStr, nextMonday, nextFriday);
     if (e.type === '대기') return isFriday; // 금요일 마감 때 미완료만 다음주로 이월
     return false;
+  });
+
+  // 이번 주에 이미 완료 실적으로 잡힌 post-it 카드(하위항목 완료 또는 카드 자체 완료)는, 같은
+  // 카드가 scheduled 보드에 다음 주 날짜로도 올라가 있어도 다음주 계획에 중복으로 넣지 않는다
+  // (예: 하위항목은 이번주 실적에, 상위 카드는 다음주 12/22 예정으로 또 나오는 문제 — 2026-12-18
+  // 보고 수정). post-it 카드 id는 Date.now() 기반 숫자라 10자리 이상 숫자인 소스키로만 판별해서
+  // 캘린더·팀룸 소스키와 우연히 겹치지 않게 한다.
+  var doneParentIdsThisWeek = {};
+  entries.forEach(function (e) {
+    if (e.type !== '완료' || !e.dateStr || !inDateRange_(e.dateStr, thisMonday, thisFriday)) return;
+    var us = e.sourceKey.indexOf('_');
+    var parentId = us !== -1 ? e.sourceKey.slice(0, us) : e.sourceKey;
+    if (/^\d{10,}$/.test(parentId)) doneParentIdsThisWeek[parentId] = true;
+  });
+  var nextWeekItems = nextWeekItemsRaw.filter(function (e) {
+    if (e.type === '완료') return true;
+    var us = e.sourceKey.indexOf('_');
+    var parentId = us !== -1 ? e.sourceKey.slice(0, us) : e.sourceKey;
+    return !doneParentIdsThisWeek[parentId];
   });
 
   var weekSheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.WEEKLY);
@@ -80,28 +99,33 @@ function addDays_(date, n) {
 function normalizeCategory_(value) {
   if (!value) return '[기타]';
   var v = String(value).trim();
+  if (v === UNSORTED_CATEGORY_) return UNSORTED_CATEGORY_;
   if (CATEGORY_ORDER.indexOf(v) !== -1) return v;
   var bracketed = '[' + v.replace(/^\[|\]$/g, '') + ']';
+  if (bracketed === UNSORTED_CATEGORY_) return UNSORTED_CATEGORY_;
   return CATEGORY_ORDER.indexOf(bracketed) !== -1 ? bracketed : '[기타]';
 }
 
 // 카테고리별로 묶어서 줄 배열을 만든다. 날짜 있는 항목은 날짜순으로, 같은 상위 카드(post-it
 // 하위항목들)가 같은 날짜에 여럿 완료됐으면 한 줄로 합친다(mergeSameGroup_). 그 외에 같은
 // 날짜가 이어지면 들여쓰기로 표시. 날짜 없는 항목은 카테고리마다 1)부터 새로 번호를 매긴다.
+// 고정 4개 카테고리 뒤에, 분류가 불확실한 항목([분류 필요] — MergeLog.gs 참고)이 있으면 맨
+// 아래에 한 번 더 붙인다(비어 있으면 생략 — [홈페이지]처럼 항상 표시하지는 않음).
 // 반환값은 {lines, keys} — keys[i]는 lines[i]에 대응하는 소스키(여러 건 합쳐졌으면 쉼표로 이어
 // 붙임, 카테고리 표시줄·빈 줄·'그외 홈페이지' 줄은 빈 문자열) — D열 추적용.
 function renderColumn_(items, homepageExtraN) {
   var byCategory = {};
-  CATEGORY_ORDER.forEach(function (c) { byCategory[c] = []; });
+  CATEGORY_ORDER.concat([UNSORTED_CATEGORY_]).forEach(function (c) { byCategory[c] = []; });
   items.forEach(function (it) {
     (byCategory[it.category] || byCategory['[기타]']).push(it);
   });
 
   var lines = [];
   var keys = [];
-  CATEGORY_ORDER.forEach(function (cat) {
+
+  function renderCategory_(cat, alwaysShow) {
     var list = byCategory[cat];
-    if (!list.length && cat !== '[홈페이지]') return; // 홈페이지는 실적 없어도 항상 표시
+    if (!list.length && !alwaysShow) return;
 
     lines.push(cat);
     keys.push('');
@@ -133,7 +157,10 @@ function renderColumn_(items, homepageExtraN) {
     }
     lines.push('');
     keys.push('');
-  });
+  }
+
+  CATEGORY_ORDER.forEach(function (cat) { renderCategory_(cat, cat === '[홈페이지]'); });
+  renderCategory_(UNSORTED_CATEGORY_, false);
 
   while (lines.length && lines[lines.length - 1] === '') { lines.pop(); keys.pop(); }
   return { lines: lines, keys: keys };
