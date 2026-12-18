@@ -180,6 +180,72 @@
     }
   }
 
+  // 날짜 입력칸 공통 커밋 로직 — 마감일·수행일·회신 예정일·되살리기·다가오는
+  // 일·하루 시작하기 등 날짜 칸 여러 곳이 같이 씀. 네이티브 date input은
+  // 년/월/일이 이미 채워진 채로 열리면 그중 한 자리만 고쳐도 그 순간
+  // "완성된 날짜"가 되어 change가 발생한다 — 느리게 입력하면 자리마다
+  // change가 와서 중간 값이 그대로 저장되고, 곧장 커밋 쪽의 saveBoards()+
+  // render()가 입력칸을 통째로 새로 그리면서 포커스까지 사라지는 문제가
+  // 있었다. 숫자·Backspace·Delete로 직접 고치는 동안(keyboardEditing)은
+  // change가 와도 커밋·닫힘·렌더를 하지 않고 기다렸다가, 입력을 마쳤다는
+  // 신호(blur/focusout 또는 Enter) 또는 키 입력 없이 들어온 change(네이티브
+  // 피커로 고른 경우)에서만 커밋한다. 호출부는 자신의 'change' 리스너
+  // 맨 앞에서 isKeyboardEditing()을 확인해 건너뛰고, 아니면 scheduleCommit을
+  // 불러야 한다 — 빈 값·badInput처럼 각자 다른 예외는 호출부가 그대로 처리.
+  // opts.debounceMs(> 0)는 그 "키 입력 없는 change" 쪽에서 피커 선택·
+  // 붙여넣기 등 change가 연달아 들어올 때를 위한 안전장치로만 쓴다.
+  function attachDateCommit(dateInput, commit, opts) {
+    opts = opts || {};
+    const debounceMs = opts.debounceMs || 0;
+    const getCurrent = opts.getCurrent || (() => '');
+    const onEmptyEscape = opts.onEmptyEscape; // 빈 칸일 때의 Esc(취소/닫기) — 호출부 재량
+    let timer = null;
+    let keyboardEditing = false;
+    const isEditKey = (key) => (key.length === 1 && key >= '0' && key <= '9') || key === 'Backspace' || key === 'Delete';
+    const scheduleCommit = (value) => {
+      clearTimeout(timer);
+      if (debounceMs > 0) timer = setTimeout(() => commit(value), debounceMs);
+      else commit(value);
+    };
+    const cancelPending = () => { clearTimeout(timer); keyboardEditing = false; };
+    dateInput.addEventListener('keydown', (e) => {
+      if (isEditKey(e.key)) { keyboardEditing = true; return; }
+      if (e.key === 'Enter') {
+        // Enter의 기본 동작(포커스가 body로 빠지는 것)을 막고, 포커스는
+        // 입력칸에 그대로 둔 채 지금 값을 즉시 커밋.
+        e.preventDefault();
+        clearTimeout(timer);
+        if (dateInput.value && dateInput.validity.valid) commit(dateInput.value);
+        keyboardEditing = false;
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (dateInput.value) {
+          // 값이 있는 도중의 키보드 편집만 취소하고 원래 값으로 되돌림 —
+          // 닫는 동작은 호출부가 따로 둔 버튼/열고닫기로 함.
+          e.preventDefault();
+          clearTimeout(timer);
+          dateInput.value = getCurrent();
+          keyboardEditing = false;
+        } else if (onEmptyEscape) {
+          e.preventDefault();
+          onEmptyEscape();
+        }
+      }
+    });
+    dateInput.addEventListener('blur', () => {
+      // 안드로이드 크롬 등에서 네이티브 피커가 뜨는 동안 입력창이 blur되는
+      // 경우가 있어(호출부의 피커 관련 주석 참고), 키보드로 직접 고치던
+      // 중이 아니면 blur로 커밋하지 않음 — 피커 선택은 change에서 이미 처리됨.
+      if (keyboardEditing) {
+        if (dateInput.value && dateInput.validity.valid) { clearTimeout(timer); commit(dateInput.value); }
+        else { clearTimeout(timer); dateInput.value = getCurrent(); }
+      }
+      keyboardEditing = false;
+    });
+    return { isKeyboardEditing: () => keyboardEditing, scheduleCommit, cancelPending };
+  }
+
   const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
   // pray later 카드에 보이는 마지막 날(오늘 기준 D+6) — 7일째는 오늘과 같은 요일이라 머리글이 헷갈려서 6일까지만.
@@ -286,7 +352,6 @@
   function createDeadlineField(initial, onChange, opts) {
     const debounceMs = (opts && opts.debounceMs) || 0;
     let current = initial || '';
-    let timer = null;
     const wrap = createDateLine('마감일');
     const input = document.createElement('input');
     input.className = 'date-picker-input deadline-picker-input';
@@ -299,22 +364,20 @@
     clearBtn.textContent = '마감 지우기';
     clearBtn.hidden = !current;
     const commit = (value) => {
-      clearTimeout(timer);
-      timer = null;
       current = value;
       clearBtn.hidden = !value;
       onChange(value);
     };
+    const dateCommit = attachDateCommit(input, commit, { debounceMs, getCurrent: () => current });
     input.addEventListener('change', () => {
+      if (dateCommit.isKeyboardEditing()) return;
       if (!input.value) { input.value = current; return; }
-      clearTimeout(timer);
-      if (debounceMs > 0) timer = setTimeout(() => commit(input.value), debounceMs);
-      else commit(input.value);
+      dateCommit.scheduleCommit(input.value);
     });
-    clearBtn.addEventListener('click', () => { input.value = ''; commit(''); });
+    clearBtn.addEventListener('click', () => { dateCommit.cancelPending(); input.value = ''; commit(''); });
     wrap.appendChild(wrapDateInputWithHint(input));
     wrap.appendChild(clearBtn);
-    return { el: wrap, input, clear: () => { clearTimeout(timer); current = ''; input.value = ''; clearBtn.hidden = true; } };
+    return { el: wrap, input, clear: () => { dateCommit.cancelPending(); current = ''; input.value = ''; clearBtn.hidden = true; } };
   }
 
   const dateEl = document.getElementById('dateText');
@@ -3889,25 +3952,25 @@
       if (task[dateKey]) dateInput.value = task[dateKey];
       if (boardId === 'waiting') dateInput.min = todayStr();
 
-      // 이미 날짜가 채워진 채로 열린 경우(날짜 수정), 년/월/일 중 한 칸만
-      // 고쳐도 나머지 칸은 이미 값이 있어서 첫 글자만으로 곧장 "완성된
-      // 날짜"가 되어버림 — 그 순간 change가 발생해서, 키패드로 "15"처럼
-      // 두 자리를 치는 도중 "1"만으로 바로 커밋+닫힘이 일어나 "5"를 칠
-      // 틈이 없어짐. change를 받자마자 반영하지 않고 잠깐(400ms) 기다렸다가
-      // 커밋하고, 그 사이 또 change가 오면(다음 자리 입력) 타이머를 리셋해서
-      // 최종 값만 커밋되게 함.
-      let commitTimer = null;
       let pickerOpenedAt = 0; // 달력을 연 시각(가짜 change 구분용)
       const commitDate = (value) => {
-        clearTimeout(commitTimer);
-        commitTimer = null;
         setDueDate(boardId, task.id, value);
         // 모바일 네이티브 달력에서 날짜를 확정(체크)하면 그걸로 볼일은
         // 끝난 거라, 되살리기 피커처럼 곧장 닫아줌 — 다시 눌러야만
-        // 닫히던 예전 동작보다 자연스러움.
+        // 닫히던 예전 동작보다 자연스러움. 키보드로 직접 고치다 Enter나
+        // blur로 끝낸 경우도 마찬가지로 닫음(피커 선택과 동일하게 취급).
         dateRow.hidden = true;
       };
+      // 날짜 칸 공통 커밋 로직(attachDateCommit) — 숫자/Backspace/Delete로
+      // 직접 고치는 동안은 change가 와도 커밋하지 않고 blur/Enter를 기다림.
+      // 그 외(피커 선택 등 키 입력 없는 change)는 기존처럼 디바운스 뒤 커밋.
+      const dateCommit = attachDateCommit(dateInput, commitDate, {
+        debounceMs: DATE_COMMIT_WAIT_MS,
+        getCurrent: () => task[dateKey] || '',
+        onEmptyEscape: () => cancelBtn.click()
+      });
       dateInput.addEventListener('change', () => {
+        if (dateCommit.isKeyboardEditing()) return;
         // 모바일(특히 iOS)에서 이미 날짜가 채워진 입력창에 focus()로
         // 네이티브 피커를 띄우기만 해도, 사용자가 아무것도 안 골랐는데
         // value가 빈 문자열인 change가 가짜로 한 번 발생하는 경우가
@@ -3923,26 +3986,14 @@
           // change는 위에서 말한 모바일의 가짜 이벤트라 제외.
           const justOpened = Date.now() - pickerOpenedAt < 700;
           if (task[dateKey] && !dateInput.validity.badInput && !justOpened) {
-            clearTimeout(commitTimer);
+            dateCommit.cancelPending();
             setDueDate(boardId, task.id, '');
             return;
           }
           if (task[dateKey]) dateInput.value = task[dateKey];
           return;
         }
-        clearTimeout(commitTimer);
-        commitTimer = setTimeout(() => commitDate(dateInput.value), DATE_COMMIT_WAIT_MS);
-      });
-      // 아직 값을 고르기 전(빈 칸)이면 Esc로 그냥 닫을 수 있게 — 취소
-      // 버튼(cancelBtn)과 동일한 동작이라, cancelBtn 클릭을 그대로 재사용.
-      // (예전엔 blur 시 자동으로도 닫았는데, 안드로이드 크롬의 네이티브
-      // 달력이 열리는 동안 입력창이 blur되는 경우가 있어서 고르는 도중에
-      // 피커가 먼저 닫혀버리는 문제가 있었음 — 제거함.)
-      dateInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !dateInput.value) {
-          e.preventDefault();
-          cancelBtn.click();
-        }
+        dateCommit.scheduleCommit(dateInput.value);
       });
 
       // someday/pray later(그리고 거기서 마감이 지나 today의 "oops, still
@@ -3953,6 +4004,7 @@
       todayBtn.type = 'button';
       todayBtn.textContent = '오늘';
       todayBtn.addEventListener('click', () => {
+        dateCommit.cancelPending();
         dateInput.value = todayStr();
         commitDate(dateInput.value);
       });
@@ -3962,6 +4014,7 @@
       tomorrowBtn.type = 'button';
       tomorrowBtn.textContent = '내일';
       tomorrowBtn.addEventListener('click', () => {
+        dateCommit.cancelPending();
         dateInput.value = tomorrowStr();
         commitDate(dateInput.value);
       });
@@ -3972,7 +4025,7 @@
       clearBtn.textContent = '날짜 지우기';
       clearBtn.hidden = !task[dateKey];
       clearBtn.addEventListener('click', () => {
-        clearTimeout(commitTimer);
+        dateCommit.cancelPending();
         setDueDate(boardId, task.id, '');
       });
 
@@ -3985,7 +4038,7 @@
       cancelBtn.textContent = '취소';
       cancelBtn.hidden = !!task[dateKey];
       cancelBtn.addEventListener('click', () => {
-        clearTimeout(commitTimer);
+        dateCommit.cancelPending();
         dateInput.value = '';
         dateRow.hidden = true;
         li.classList.remove('row-pinned');
@@ -4000,7 +4053,7 @@
       dateRow.appendChild(schedLine);
       // 마감일 칸 — 수행일(위)과 별개. 같은 날짜 행 안의 둘째 줄.
       const deadlineField = createDeadlineField(task.deadline, (value) => {
-        clearTimeout(commitTimer);
+        dateCommit.cancelPending();
         setDeadline(boardId, task.id, value);
       }, { debounceMs: DATE_COMMIT_WAIT_MS });
       dateRow.appendChild(deadlineField.el);
@@ -4015,7 +4068,7 @@
         // 날짜 행이 열려있는 동안은 별도 클래스로 강제로 펼쳐둠.
         li.classList.toggle('row-pinned', !dateRow.hidden);
         if (dateRow.hidden) {
-          clearTimeout(commitTimer);
+          dateCommit.cancelPending();
         } else {
           // hidden을 푼 직후 같은 틱에 focus()를 부르면(그래서 네이티브
           // 피커가 뜨면) 아직 리플로우 전이라 iOS가 이 줄이 실제로 펼쳐진
@@ -4206,7 +4259,15 @@
     const reviveDateInput = document.createElement('input');
     reviveDateInput.className = 'date-picker-input';
     reviveDateInput.type = 'date';
-    reviveDateInput.addEventListener('change', () => { draftDueDate = reviveDateInput.value; });
+    // 다른 날짜 칸과 같은 공통 커밋 로직 — 숫자로 직접 고치는 동안은
+    // change가 와도 바로 반영하지 않고 blur/Enter까지 기다림.
+    const reviveDateCommit = attachDateCommit(reviveDateInput, (value) => { draftDueDate = value; }, {
+      getCurrent: () => draftDueDate
+    });
+    reviveDateInput.addEventListener('change', () => {
+      if (reviveDateCommit.isKeyboardEditing()) return;
+      reviveDateCommit.scheduleCommit(reviveDateInput.value);
+    });
     reviveDateRow.appendChild(wrapDateInputWithHint(reviveDateInput));
 
     const reviveTomorrowBtn = document.createElement('button');
@@ -4374,18 +4435,22 @@
     dateInput.type = 'date';
     dateInput.value = task.scheduledDate;
 
-    // renderItem의 날짜 피커와 같은 이유로 디바운스 — 이미 날짜가 채워진
-    // 채로 열려서, 키패드로 두 자리 숫자를 치는 도중 첫 자리만으로 change가
-    // 발생해 곧장 커밋+닫힘이 일어나는 문제를 막음.
-    let commitTimer = null;
+    // renderItem의 날짜 피커와 같은 이유로 공통 커밋 로직(attachDateCommit)을
+    // 씀 — 이미 날짜가 채워진 채로 열려서, 키패드로 두 자리 숫자를 치는
+    // 도중 첫 자리만으로 change가 발생해 곧장 커밋+닫힘이 일어나는 문제를
+    // 막음. 숫자/Backspace/Delete로 고치는 동안은 blur/Enter까지 커밋을 미룸.
+    const commitDate = (value) => {
+      if (!value) return;
+      setDueDate('scheduled', task.id, value);
+      dateRow.hidden = true;
+    };
+    const dateCommit = attachDateCommit(dateInput, commitDate, {
+      debounceMs: DATE_COMMIT_WAIT_MS,
+      getCurrent: () => task.scheduledDate || ''
+    });
     dateInput.addEventListener('change', () => {
-      clearTimeout(commitTimer);
-      commitTimer = setTimeout(() => {
-        if (dateInput.value) {
-          setDueDate('scheduled', task.id, dateInput.value);
-          dateRow.hidden = true;
-        }
-      }, DATE_COMMIT_WAIT_MS);
+      if (dateCommit.isKeyboardEditing()) return;
+      dateCommit.scheduleCommit(dateInput.value);
     });
     dateRow.appendChild(wrapDateInputWithHint(dateInput));
 
@@ -4394,25 +4459,26 @@
     clearBtn.type = 'button';
     clearBtn.textContent = '닫기';
     clearBtn.addEventListener('click', () => {
-      clearTimeout(commitTimer);
+      dateCommit.cancelPending();
       dateRow.hidden = true;
     });
     dateRow.appendChild(clearBtn);
 
     // (예전엔 blur 시 자동으로도 닫았는데, 안드로이드 크롬은 네이티브
     // 달력이 뜨는 동안 입력창이 blur돼서 첫 탭에 피커가 바로 닫혀버리는
-    // 문제가 있었음 — 제거함.)
+    // 문제가 있었음 — 제거함. attachDateCommit이 Esc로 값은 원래대로
+    // 되돌려 놓으므로, 여기서는 행을 닫는 것만 추가로 함.)
     dateInput.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        clearTimeout(commitTimer);
+        dateCommit.cancelPending();
         dateRow.hidden = true;
       }
     });
 
     const toggleUpcomingDateRow = () => {
       dateRow.hidden = !dateRow.hidden;
-      if (dateRow.hidden) clearTimeout(commitTimer);
+      if (dateRow.hidden) dateCommit.cancelPending();
       else dateInput.focus();
     };
     badge.addEventListener('click', toggleUpcomingDateRow);
@@ -6681,11 +6747,21 @@
           dateBadge.textContent = formatDueDateRelative(value);
           // 모바일 네이티브 달력에서 날짜를 확정(체크)하거나 "내일"을
           // 누르면 그걸로 끝 — 다시 눌러야만 닫히던 예전 동작 대신
-          // 곧장 닫아줌.
+          // 곧장 닫아줌. 키보드로 직접 고치다 Enter나 blur로 끝낸 경우도
+          // 마찬가지로 닫음.
           dateRow.hidden = true;
         }
       };
-      dateInput.addEventListener('change', () => applyDraftDate(dateInput.value));
+      // 다른 날짜 칸과 같은 공통 커밋 로직 — 숫자/Backspace/Delete로 직접
+      // 고치는 동안은 change가 와도 바로 반영하지 않고 blur/Enter까지 기다림.
+      const dateCommit = attachDateCommit(dateInput, applyDraftDate, {
+        getCurrent: () => draftDueDate,
+        onEmptyEscape: () => dateClearBtn.click()
+      });
+      dateInput.addEventListener('change', () => {
+        if (dateCommit.isKeyboardEditing()) return;
+        dateCommit.scheduleCommit(dateInput.value);
+      });
 
       const tomorrowBtn = document.createElement('button');
       tomorrowBtn.type = 'button';
@@ -6704,17 +6780,6 @@
         dateInput.value = '';
         applyDraftDate('');
         dateRow.hidden = true;
-      });
-
-      // 아직 값을 고르기 전(빈 칸)이면 Esc로 그냥 닫을 수 있게.
-      // (예전엔 blur 시 자동으로도 닫았는데, 안드로이드 크롬은 네이티브
-      // 달력이 뜨는 동안 입력창이 blur돼서 첫 탭에 피커가 바로 닫혀버리는
-      // 문제가 있었음 — 제거함.)
-      dateInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !dateInput.value) {
-          e.preventDefault();
-          dateClearBtn.click();
-        }
       });
 
       const draftSchedLine = createDateLine(boardId === 'waiting' ? '회신 예정일' : '수행일');
@@ -9633,8 +9698,14 @@
           input.className = 'date-picker-input';
           input.min = dsDateAfter(1);
           input.setAttribute('aria-label', '미룰 날짜');
+          // 다른 날짜 칸과 같은 공통 커밋 로직 — 키보드로 직접 고치는
+          // 동안은 blur/Enter까지 커밋(=반영하고 다음 단계로 다시 그림)을 미룸.
+          const dateCommit = attachDateCommit(input, (value) => {
+            if (value && value > todayStr()) { dsOverloadPick[id] = value; dsOverloadDateFor = null; dsRender(); }
+          });
           input.addEventListener('change', () => {
-            if (input.value && input.value > todayStr()) { dsOverloadPick[id] = input.value; dsOverloadDateFor = null; dsRender(); }
+            if (dateCommit.isKeyboardEditing()) return;
+            dateCommit.scheduleCommit(input.value);
           });
           prow.appendChild(wrapDateInputWithHint(input));
           li.appendChild(prow);
@@ -9678,8 +9749,14 @@
         const minDate = pickOpt.pickAllowToday ? todayStr() : dsDateAfter(1); // 마감일은 오늘로도 정할 수 있음
         input.min = minDate;
         input.setAttribute('aria-label', pickLabel);
+        // 다른 날짜 칸과 같은 공통 커밋 로직 — 키보드로 직접 고치는 동안은
+        // blur/Enter까지 커밋(=반영하고 다시 그림)을 미룸.
+        const dateCommit = attachDateCommit(input, (value) => {
+          if (value && value >= minDate) dsAnswerAlt(q, { action: pickAction, date: value, picked: true, moved: !!pickOpt.pickMoved });
+        });
         input.addEventListener('change', () => {
-          if (input.value && input.value >= minDate) dsAnswerAlt(q, { action: pickAction, date: input.value, picked: true, moved: !!pickOpt.pickMoved });
+          if (dateCommit.isKeyboardEditing()) return;
+          dateCommit.scheduleCommit(input.value);
         });
         row.appendChild(wrapDateInputWithHint(input));
         li.appendChild(row);
