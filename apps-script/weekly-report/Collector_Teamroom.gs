@@ -33,24 +33,39 @@ function collectTeamroom() {
     var failed = false;
     var reason = '';
     try {
-      var url = cfg.teamroomApiBase + '/api/rooms/' + encodeURIComponent(room) + '/messages'
-        + (after ? '?after=' + encodeURIComponent(after) + '&limit=200' : '?limit=200');
-      var res = UrlFetchApp.fetch(url, {
-        headers: { Authorization: 'Bearer ' + cfg.teamroomApiKey },
-        muteHttpExceptions: true
-      });
-      if (res.getResponseCode() !== 200) {
-        failed = true;
-        reason = 'HTTP' + res.getResponseCode();
-      } else {
+      // 한 번에 최대 200건(API 한도)이라, 매일 돌 때는 하루치가 200건을 넘길 일이 거의 없어
+      // 문제가 안 됐지만 금요일 한 번만 도는 주간 트리거에서는 일주일치가 200건을 넘으면 뒤쪽
+      // 메시지를 놓칠 수 있다 — 한 페이지가 꽉 차면(200건) 이어서 계속 가져온다. 서버가 after를
+      // 지원 안 해서 매번 같은 페이지를 돌려주는 경우도 있어, 새 메시지가 더 없으면(lastSeenId가
+      // 더 안 올라가면) 멈춘다(무한 루프 방지, 안전장치로 최대 25페이지=5000건까지만).
+      var cursor = after;
+      var page = 0;
+      while (page < 25) {
+        page++;
+        var url = cfg.teamroomApiBase + '/api/rooms/' + encodeURIComponent(room) + '/messages'
+          + (cursor ? '?after=' + encodeURIComponent(cursor) + '&limit=200' : '?limit=200');
+        var res = UrlFetchApp.fetch(url, {
+          headers: { Authorization: 'Bearer ' + cfg.teamroomApiKey },
+          muteHttpExceptions: true
+        });
+        if (res.getResponseCode() !== 200) {
+          failed = true;
+          reason = 'HTTP' + res.getResponseCode();
+          break;
+        }
         var json = JSON.parse(res.getContentText());
         var messages = json.messages || json.data || [];
+        var pageMaxId = lastSeenId;
         messages.forEach(function (msg) {
           if (msg.id && Number(msg.id) <= lastSeenId) return; // 서버가 after를 무시해도 중복 방지
+          if (msg.id && Number(msg.id) > pageMaxId) pageMaxId = Number(msg.id);
           if (!isPepperResultCandidate_(msg)) return;
           rows.push(buildTeamroomRow_(msg, room));
-          if (msg.id && Number(msg.id) > lastSeenId) lastSeenId = Number(msg.id);
         });
+        if (!messages.length || pageMaxId <= lastSeenId) break; // 더 가져올 새 메시지 없음
+        lastSeenId = pageMaxId;
+        cursor = String(lastSeenId);
+        if (messages.length < 200) break; // 마지막 페이지(꽉 안 찼으면 더 없는 것)
       }
     } catch (e) {
       failed = true;
