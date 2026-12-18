@@ -1,12 +1,22 @@
 // 원천_로그 -> 일일_업무로그 병합. 자동 칸만 갱신하고, 오른쪽 수동 확정 칸(확정 업무명·
 // 확정카테고리·확정 내용·포함 Y/N·메모)은 사람이 적은 값을 절대 덮어쓰지 않는다.
-// 격리된 행(원천_로그 상태=격리)은 업무 로그로 넘기지 않는다.
-// 포함 Y/N 기본값: post-it과 캘린더(🌶Schedule 일정=전부 업무로 확인받음)는 Y, 팀룸은
-// 라벨만으로 완료를 판정하지 않는다는 원칙 때문에 사람이 확인하기 전까지 빈 값(후보).
 //
-// 캘린더 소스는 수집기 자체가 "이번 주 월~다음 주 금"만 읽으므로, 병합도 같은 범위로 맞춘다 —
-// 수집 범위를 좁히기 전(±14일)에 이미 들어온 범위 밖 옛 캘린더 행이 계속 병합되며 일일_업무로그에
-// '완료'/'예정'으로 남는 걸 막기 위함(행 자체는 원천_로그에서 지우지 않음, 병합만 건너뜀).
+// 격리(원천_로그 상태=격리) 행: 새로 추가하지는 않지만, 이미 일일_업무로그에 들어가 있던 행이면
+// 내용(자동)·유형만 격리 표시로 갱신한다 — 격리되기 전에 이미 원문이 그대로 들어가 있던 행이
+// 그대로 남아있던 버그(이메일 등 leak) 수정. 격리 전에 들어간 것이므로 확정 내용(수동 칸)까지
+// 건드리지는 않는다.
+//
+// 포함 Y/N 기본값: post-it과 캘린더(🌶Schedule 일정=전부 업무로 확인받음)는 Y, 팀룸은
+// 라벨만으로 완료를 판정하지 않는다는 원칙 때문에 사람이 확인하기 전까지 빈 값(후보). post-it
+// 하위항목 완료일에 실제 완료시각이 없어 '추정(근거 낮음)'으로 귀속한 날짜는, 첫 수집 시점에
+// 수십 건이 한꺼번에 오늘로 쏠려 들어오는 문제가 있어 기본값을 Y로 주지 않는다(사람이 날짜를
+// 확인하고 넣고 싶으면 직접 Y로 바꾸면 됨).
+//
+// 캘린더 소스는 수집기 자체가 "이번 주 월~다음 주 금"만 읽으므로, 그 범위 밖 날짜는 더 이상
+// 수집기가 갱신하지 않는 옛 데이터다 — 새로 일일_업무로그에 추가하거나 포함 Y/N 기본값을 주지는
+// 않되, 이미 들어가 있던 행이면 자동 칸(유형 등)은 최신 원천_로그 값으로 계속 맞춰 둔다(예:
+// 과거 ±14일 수집 때 잘못 '완료'로 들어간 미래 일정을 Collector_Calendar.gs가 '예정'으로 고친 뒤
+// 그 값이 일일_업무로그에도 반영되게).
 function mergeToDailyLog() {
   var now = new Date();
   var calWindowStart = mondayOfWeek_(now);
@@ -35,23 +45,33 @@ function mergeToDailyLog() {
   for (var r = 1; r < srcData.length; r++) {
     var row = srcData[r];
     var status = row[scol['상태']];
-    if (status === '격리') continue;
-
     var sourceKey = row[scol['소스키']];
     var source = row[scol['소스']];
     var text = row[scol['원본텍스트(요약)']] || '';
+    var existingRow = existingIndex[sourceKey];
+
+    if (status === '격리') {
+      // 격리되기 전에 이미 원문 그대로 들어간 행이 있으면 자동 칸만 안전한 값으로 바로잡는다.
+      // 새로 격리된 행을 업무 로그에 추가하지는 않는다.
+      if (existingRow) {
+        dstSheet.getRange(existingRow, dcol['유형'] + 1).setValue('격리');
+        dstSheet.getRange(existingRow, dcol['내용(자동)'] + 1).setValue(text);
+      }
+      continue;
+    }
+
     var rawDate = normalizeDateStr_(row[scol['원본날짜']]);
     var dateBasis = row[scol['날짜근거']];
+    var inCalWindow = source !== 'calendar' || inDateRange_(rawDate, calWindowStart, calWindowEnd);
 
-    // 캘린더 소스는 수집기가 읽는 범위(이번 주 월~다음 주 금) 밖이면 병합하지 않는다
-    // (범위를 좁히기 전에 들어온 옛 행이 계속 '완료'/'예정'으로 남는 걸 막음).
-    if (source === 'calendar' && !inDateRange_(rawDate, calWindowStart, calWindowEnd)) continue;
+    // 캘린더 소스가 수집기 범위 밖이고 일일_업무로그에 아예 없던 행이면 새로 추가하지 않는다.
+    if (source === 'calendar' && !inCalWindow && !existingRow) continue;
 
     var type = statusToType_(status);
     var category = guessCategory_(text);
-    var defaultInclude = (source === 'postit' || source === 'calendar') ? 'Y' : '';
+    var isLowConfidencePostit = source === 'postit' && String(dateBasis).indexOf('추정') === 0;
+    var defaultInclude = (source === 'calendar' && inCalWindow) || (source === 'postit' && !isLowConfidencePostit) ? 'Y' : '';
 
-    var existingRow = existingIndex[sourceKey];
     if (existingRow) {
       // 자동 칸(날짜·유형·카테고리(자동)·내용(자동)·날짜근거)만 갱신.
       dstSheet.getRange(existingRow, dcol['날짜'] + 1).setValue(rawDate);
@@ -62,6 +82,8 @@ function mergeToDailyLog() {
 
       // 포함 Y/N이 비어 있고 다른 수동 칸도 전부 비어 있으면(=사람이 아직 손댄 적 없는 행)
       // 현재 소스 기준 기본값으로 한 번만 채운다. 수동 칸에 뭐라도 적혀 있으면 절대 건드리지 않음.
+      // 캘린더가 수집 범위 밖인 경우는 기본값을 새로 주지 않는다(이미 Y였다면 그대로 둠 — 삭제는
+      // 사람 확인 후라는 원칙과 같은 이유로 건드리지 않되, 더 늘리지도 않음).
       // (이미 메모리에 읽어둔 dstData에서 판단 — 추가 getRange 호출 없이)
       var existingRowValues = dstData[existingRow - 1];
       var manualTouched = ['확정 업무명', '확정카테고리', '확정 내용', '메모'].some(function (h) {
@@ -101,7 +123,7 @@ function statusToType_(status) {
 var CATEGORY_KEYWORDS_ = [
   { category: '[홈페이지]', keywords: ['홈페이지', '웹사이트', 'WAF', 'PMS', '어드민', '상담사페이지', '대출계산기', 'DB', '서버', '취약점', 'WEB-'] },
   { category: '[디자인]', keywords: ['디자인', '배너', '리플렛', '홍보물 디자인', '시안', '납품', '클립아트'] },
-  { category: '[홍보]', keywords: ['홍보', '보도', '기자', '인터뷰', '기사', '언론'] }
+  { category: '[홍보]', keywords: ['홍보', '보도', '기자', '인터뷰', '기사', '언론', '점심'] } // '점심'은 🌶Schedule 캘린더의 매체 관계 점심 일정 제목에 실제로 들어가는 패턴(2026-12-18 확인)이라 추가
 ];
 
 function guessCategory_(text) {

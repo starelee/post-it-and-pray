@@ -55,3 +55,32 @@ function collectCalendar() {
   var reason = upsertResult.quarantined ? '격리 ' + upsertResult.quarantined + '건' : '';
   logCollectRun_('calendar', rows.length, false, reason, now.toISOString());
 }
+
+// 정비용: 원천_로그에 이미 들어간 캘린더 행 중, 수집기 범위(이번 주 월~다음 주 금) 밖이라
+// collectCalendar()가 더 이상 갱신하지 않는 옛 행의 상태(활성/예정)를 오늘 날짜 기준으로 바로
+// 잡는다. 범위를 좁히기 전(+-14일)에 들어온 미래 일정이 '활성'(완료)으로 영영 남아있는 문제를
+// 고치기 위한 것 — 행을 지우거나 새로 만들지 않고 '상태' 칸만 고친다.
+function fixCalendarPastFutureStatus() {
+  var sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.SOURCE_LOG);
+  var data = sheet.getDataRange().getValues();
+  var header = data[0];
+  var col = {};
+  header.forEach(function (h, i) { col[h] = i; });
+
+  var todayStr = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  var fixed = 0;
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    if (row[col['소스']] !== 'calendar') continue;
+    var status = row[col['상태']];
+    if (status !== '활성' && status !== '예정') continue; // 격리 등은 건드리지 않음
+    var dateStr = normalizeDateStr_(row[col['원본날짜']]);
+    if (!dateStr) continue;
+    var correct = dateStr <= todayStr ? '활성' : '예정';
+    if (status !== correct) {
+      sheet.getRange(i + 1, col['상태'] + 1).setValue(correct);
+      fixed++;
+    }
+  }
+  logCollectRun_('calendar', 0, false, '상태 정비 ' + fixed + '건 고침', '');
+}
