@@ -1,4 +1,5 @@
 // 일일_업무로그 -> 주간보고 렌더러. 항목당 한 행, A열 주차·기간 / B열 이번주 / C열 다음주.
+// D열(숨김)에 그 줄의 소스키를 남겨서 나중에 원천_로그/일일_업무로그로 추적할 수 있게 한다.
 // 최신 주차 블록만 재생성하고 과거 주차는 그대로 둔다(맨 위 블록의 주차 라벨이 이번 주와
 // 같으면 그 블록만 지우고 새로 씀, 다르면 맨 위에 새 블록을 추가).
 var INDENT_ = '             '; // 13칸 — 원본 주간보고.xlsx의 같은 날짜 이어지는 줄 들여쓰기와 동일
@@ -28,12 +29,22 @@ function renderWeeklyReport() {
     if (name) text = String(name) + (text ? ' - ' + text : '');
 
     var dateStr = normalizeDateStr_(row[col['날짜']]);
+    var sourceKey = String(row[col['소스키']] || '');
+
+    // post-it 하위항목 완료는 소스키가 "task.id_subtask.id" 형태라 '_' 앞부분이 상위 카드 id다.
+    // 같은 상위 카드의 완료가 같은 날짜에 여럿이면 한 줄로 묶어서 "상위 제목"이 줄마다
+    // 반복되지 않게 한다(아래 renderColumn_의 mergeSameGroup_). 그 외(카드 자체 완료,
+    // 캘린더·팀룸 등)는 소스키 전체를 그룹 키로 써서 서로 합쳐지지 않는다.
+    var underscoreIdx = sourceKey.indexOf('_');
+    var groupKey = dateStr + '|' + (underscoreIdx !== -1 ? sourceKey.slice(0, underscoreIdx) : sourceKey);
 
     entries.push({
       category: category,
       text: String(text),
       type: row[col['유형']],
-      dateStr: dateStr
+      dateStr: dateStr,
+      sourceKey: sourceKey,
+      groupKey: groupKey
     });
   }
 
@@ -54,10 +65,10 @@ function renderWeeklyReport() {
   var weekLabel = fmtMD_(thisMonday) + '~' + fmtMD_(thisFriday);
   var homepageExtraN = readHomepageExtraCount_(weekSheet);
 
-  var thisWeekLines = renderColumn_(thisWeekItems, homepageExtraN);
-  var nextWeekLines = renderColumn_(nextWeekItems, homepageExtraN);
+  var thisWeekRendered = renderColumn_(thisWeekItems, homepageExtraN);
+  var nextWeekRendered = renderColumn_(nextWeekItems, homepageExtraN);
 
-  writeWeekBlock_(weekSheet, weekLabel, thisWeekLines, nextWeekLines);
+  writeWeekBlock_(weekSheet, weekLabel, thisWeekRendered, nextWeekRendered);
 }
 
 function addDays_(date, n) {
@@ -74,8 +85,11 @@ function normalizeCategory_(value) {
   return CATEGORY_ORDER.indexOf(bracketed) !== -1 ? bracketed : '[기타]';
 }
 
-// 카테고리별로 묶어서 줄 배열을 만든다. 날짜 있는 항목은 날짜순으로, 같은 날짜가 이어지면
-// 들여쓰기로 합친다. 날짜 없는 항목은 카테고리마다 1)부터 새로 번호를 매긴다.
+// 카테고리별로 묶어서 줄 배열을 만든다. 날짜 있는 항목은 날짜순으로, 같은 상위 카드(post-it
+// 하위항목들)가 같은 날짜에 여럿 완료됐으면 한 줄로 합친다(mergeSameGroup_). 그 외에 같은
+// 날짜가 이어지면 들여쓰기로 표시. 날짜 없는 항목은 카테고리마다 1)부터 새로 번호를 매긴다.
+// 반환값은 {lines, keys} — keys[i]는 lines[i]에 대응하는 소스키(여러 건 합쳐졌으면 쉼표로 이어
+// 붙임, 카테고리 표시줄·빈 줄·'그외 홈페이지' 줄은 빈 문자열) — D열 추적용.
 function renderColumn_(items, homepageExtraN) {
   var byCategory = {};
   CATEGORY_ORDER.forEach(function (c) { byCategory[c] = []; });
@@ -84,13 +98,15 @@ function renderColumn_(items, homepageExtraN) {
   });
 
   var lines = [];
+  var keys = [];
   CATEGORY_ORDER.forEach(function (cat) {
     var list = byCategory[cat];
     if (!list.length && cat !== '[홈페이지]') return; // 홈페이지는 실적 없어도 항상 표시
 
     lines.push(cat);
+    keys.push('');
 
-    var dated = list.filter(function (it) { return it.dateStr; })
+    var dated = mergeSameGroup_(list.filter(function (it) { return it.dateStr; }))
       .sort(function (a, b) { return a.dateStr < b.dateStr ? -1 : (a.dateStr > b.dateStr ? 1 : 0); });
     var undated = list.filter(function (it) { return !it.dateStr; });
 
@@ -102,21 +118,58 @@ function renderColumn_(items, homepageExtraN) {
         lines.push(fmtDateLabel_(it.dateStr) + ' ' + it.text);
         lastDate = it.dateStr;
       }
+      keys.push(it.sourceKeys.join(','));
     });
 
     undated.forEach(function (it, idx) {
       var suffix = it.type === '대기' ? ' (대기 중)' : '';
       lines.push((idx + 1) + ') ' + it.text + suffix);
+      keys.push(it.sourceKey || '');
     });
 
     if (cat === '[홈페이지]') {
       lines.push('그외 홈페이지 반영 ' + homepageExtraN + '건');
+      keys.push('');
     }
     lines.push('');
+    keys.push('');
   });
 
-  while (lines.length && lines[lines.length - 1] === '') lines.pop();
-  return lines;
+  while (lines.length && lines[lines.length - 1] === '') { lines.pop(); keys.pop(); }
+  return { lines: lines, keys: keys };
+}
+
+// 같은 groupKey(날짜+상위 카드 id)를 가진 항목들을 하나로 합친다. "상위 - 하위" 형태의 문구가
+// 전부 같은 상위 접두사를 공유하면 상위 제목은 한 번만 쓰고 하위 내용만 쉼표로 이어붙인다(예:
+// "법인카드 - 영수증 정리, 결제 확인, 제출"). 접두사가 서로 다르면 그냥 ' / '로 이어붙인다.
+function mergeSameGroup_(items) {
+  var groups = {};
+  var order = [];
+  items.forEach(function (it) {
+    if (!groups[it.groupKey]) {
+      groups[it.groupKey] = { dateStr: it.dateStr, type: it.type, texts: [], sourceKeys: [] };
+      order.push(it.groupKey);
+    }
+    groups[it.groupKey].texts.push(it.text);
+    groups[it.groupKey].sourceKeys.push(it.sourceKey);
+  });
+  return order.map(function (gk) {
+    var g = groups[gk];
+    return { dateStr: g.dateStr, type: g.type, text: combineTexts_(g.texts), sourceKeys: g.sourceKeys };
+  });
+}
+
+function combineTexts_(texts) {
+  if (texts.length === 1) return texts[0];
+  var split = texts.map(function (t) {
+    var idx = t.indexOf(' - ');
+    return idx === -1 ? null : { prefix: t.slice(0, idx), rest: t.slice(idx + 3) };
+  });
+  var samePrefix = split.every(function (s) { return s && s.prefix === split[0].prefix; });
+  if (samePrefix) {
+    return split[0].prefix + ' - ' + split.map(function (s) { return s.rest; }).join(', ');
+  }
+  return texts.join(' / ');
 }
 
 // 재생성 전에 맨 위 블록에서 '그외 홈페이지 반영 N건' 값을 읽어 보존한다.
@@ -135,8 +188,12 @@ function readHomepageExtraCount_(sheet) {
 }
 
 // 맨 위 블록의 주차 라벨이 이번 주와 같으면 그 블록만 지우고 새로 쓰고(재생성), 다르면
-// 맨 위에 새 블록을 추가한다(과거 주차는 그대로 아래로 밀림 = 동결).
-function writeWeekBlock_(sheet, weekLabel, thisWeekLines, nextWeekLines) {
+// 맨 위에 새 블록을 추가한다(과거 주차는 그대로 아래로 밀림 = 동결). D열(숨김)에는 그 줄을
+// 만든 소스키를 남겨서 나중에 원천_로그/일일_업무로그로 추적할 수 있게 한다.
+function writeWeekBlock_(sheet, weekLabel, thisWeekRendered, nextWeekRendered) {
+  var thisWeekLines = thisWeekRendered.lines, thisWeekKeys = thisWeekRendered.keys;
+  var nextWeekLines = nextWeekRendered.lines, nextWeekKeys = nextWeekRendered.keys;
+
   var lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
     var topLabel = sheet.getRange(2, 1).getValue();
@@ -155,7 +212,9 @@ function writeWeekBlock_(sheet, weekLabel, thisWeekLines, nextWeekLines) {
   sheet.insertRowsBefore(2, maxLines);
   var rows = [];
   for (var r = 0; r < maxLines; r++) {
-    rows.push([r === 0 ? weekLabel : '', thisWeekLines[r] || '', nextWeekLines[r] || '']);
+    var sourceKeyNote = [thisWeekKeys[r], nextWeekKeys[r]].filter(Boolean).join(' | ');
+    rows.push([r === 0 ? weekLabel : '', thisWeekLines[r] || '', nextWeekLines[r] || '', sourceKeyNote]);
   }
-  sheet.getRange(2, 1, maxLines, 3).setValues(rows);
+  sheet.getRange(2, 1, maxLines, 4).setValues(rows);
+  sheet.hideColumns(4);
 }

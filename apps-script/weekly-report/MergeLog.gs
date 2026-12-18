@@ -71,7 +71,14 @@ function mergeToDailyLog() {
     var category = guessCategory_(text);
     var isLowConfidencePostit = source === 'postit' && String(dateBasis).indexOf('추정') === 0;
     var isDeferredPostit = source === 'postit' && status === '보류'; // someday로 이관된 카드의 완료 — 실적 아님
-    var defaultInclude = (source === 'calendar' && inCalWindow) || (source === 'postit' && !isLowConfidencePostit && !isDeferredPostit) ? 'Y' : '';
+    // 물음표/물결 섞인 혼잣말성 문구("이게 최선임? (너무 많지 않음?..)" 등)나, 캘린더의 조율성
+    // 일정("~ 장소 조율")은 실적 보고로 보기 애매해서 기본 포함(Y)으로 자동 승격하지 않는다 — 행은
+    // 그대로 수집하고, 일일_업무로그에서 사람이 보고 넣을지 정한다(완료 판정을 내용만 보고 성급히
+    // 하지 않는다는 원칙과 같은 이유).
+    var looksLikeMusing = /[?？]/.test(text);
+    var looksLikeCoordination = source === 'calendar' && text.indexOf('조율') !== -1;
+    var defaultInclude = !looksLikeMusing && !looksLikeCoordination &&
+      ((source === 'calendar' && inCalWindow) || (source === 'postit' && !isLowConfidencePostit && !isDeferredPostit)) ? 'Y' : '';
 
     if (existingRow) {
       // 자동 칸(날짜·유형·카테고리(자동)·내용(자동)·날짜근거)만 갱신.
