@@ -1,6 +1,8 @@
 // 원천_로그 -> 일일_업무로그 병합. 자동 칸만 갱신하고, 오른쪽 수동 확정 칸(확정 업무명·
 // 확정카테고리·확정 내용·포함 Y/N·메모)은 사람이 적은 값을 절대 덮어쓰지 않는다.
 // 격리된 행(원천_로그 상태=격리)은 업무 로그로 넘기지 않는다.
+// 포함 Y/N 기본값: post-it과 캘린더(🌶Schedule 일정=전부 업무로 확인받음)는 Y, 팀룸은
+// 라벨만으로 완료를 판정하지 않는다는 원칙 때문에 사람이 확인하기 전까지 빈 값(후보).
 function mergeToDailyLog() {
   var srcSheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.SOURCE_LOG);
   var dstSheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.DAILY_LOG);
@@ -34,7 +36,7 @@ function mergeToDailyLog() {
     var dateBasis = row[scol['날짜근거']];
     var type = statusToType_(status);
     var category = guessCategory_(text);
-    var defaultInclude = source === 'postit' ? 'Y' : '';
+    var defaultInclude = (source === 'postit' || source === 'calendar') ? 'Y' : '';
 
     var existingRow = existingIndex[sourceKey];
     if (existingRow) {
