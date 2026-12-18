@@ -9,7 +9,7 @@ function getConfig_() {
     postitApiKey: props.getProperty('POSTIT_API_KEY'),
     postitProjectId: props.getProperty('POSTIT_PROJECT_ID') || 'main',
     scheduleCalendarId: props.getProperty('SCHEDULE_CALENDAR_ID') || 't9jsrlsv16ic7rqsconell19i4@group.calendar.google.com',
-    teamroomApiBase: props.getProperty('TEAMROOM_API_BASE'),
+    teamroomApiBase: props.getProperty('TEAMROOM_API_BASE') || 'https://ai-team-room-d7g.pages.dev',
     teamroomApiKey: props.getProperty('TEAMROOM_API_KEY')
   };
 }

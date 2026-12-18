@@ -2,7 +2,7 @@
 // 일정 설명(description)은 이름·전화번호·주소 등이 섞여 있을 수 있어 절대 가져오지 않고,
 // 제목(summary)만 쓴다 — '원문 복사 금지, 한 줄 요약만' 규칙.
 // 일정 존재 ≠ 완료이므로 여기서는 '예정/실적 후보'로만 적재하고, 완료 판정은 하지 않는다.
-function collectCalendar_() {
+function collectCalendar() {
   var cfg = getConfig_();
   var cal;
   try {
@@ -45,6 +45,7 @@ function collectCalendar_() {
     };
   });
 
-  upsertSourceRows_(rows);
-  logCollectRun_('calendar', rows.length, false, '', now.toISOString());
+  var upsertResult = upsertSourceRows_(rows);
+  var reason = upsertResult.quarantined ? '격리 ' + upsertResult.quarantined + '건' : '';
+  logCollectRun_('calendar', rows.length, false, reason, now.toISOString());
 }

@@ -11,7 +11,7 @@
 //
 // '라벨만으로 완료 판정 금지' 규칙 때문에, 여기서는 완료 여부를 판정하지 않고 '후보'로만
 // 쌓는다 — 실제로 쓸지/어떤 업무로 볼지는 일일_업무로그의 수동 확정 칸에서 사람이 정한다.
-function collectTeamroom_() {
+function collectTeamroom() {
   var cfg = getConfig_();
   if (!cfg.teamroomApiBase || !cfg.teamroomApiKey) {
     logCollectRun_('teamroom', 0, true, 'TEAMROOM_API_BASE/TEAMROOM_API_KEY 미설정', '');
@@ -56,7 +56,8 @@ function collectTeamroom_() {
       failed = true;
       reason = e.message;
     }
-    upsertSourceRows_(rows);
+    var upsertResult = upsertSourceRows_(rows);
+    if (upsertResult.quarantined) reason += (reason ? ' ' : '') + '격리 ' + upsertResult.quarantined + '건';
     logCollectRun_(sourceTag, rows.length, failed, reason, lastSeenId ? String(lastSeenId) : after);
   });
 }

@@ -3,8 +3,8 @@
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('주간보고 자동화')
-    .addItem('수집 - post-it', 'collectPostit_')
-    .addItem('수집 - 캘린더', 'collectCalendar_')
-    .addItem('수집 - 팀룸', 'collectTeamroom_')
+    .addItem('수집 - post-it', 'collectPostit')
+    .addItem('수집 - 캘린더', 'collectCalendar')
+    .addItem('수집 - 팀룸', 'collectTeamroom')
     .addToUi();
 }

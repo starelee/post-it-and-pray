@@ -1,7 +1,9 @@
 // 수집기 1: post-it-and-pray API (Pepper 프로젝트만)
 // 완료시각 필드가 없으면(이 필드가 생기기 전에 완료된 하위항목) '완료로 처음 관측된 수집일'에
 // 귀속시키고 날짜근거를 '추정'으로 남긴다 — 근거 낮음 표시를 여기서 함께 한다.
-function collectPostit_() {
+// 이름에 밑줄을 붙이면 Apps Script가 '비공개'로 취급해 실행 드롭다운과 메뉴 호출 대상에서
+// 빠질 수 있어 일부러 밑줄 없이 둔다(내부 헬퍼 함수들은 그대로 _ 유지).
+function collectPostit() {
   var cfg = getConfig_();
   if (!cfg.postitApiKey) {
     logCollectRun_('postit', 0, true, 'POSTIT_API_KEY 미설정', '');
@@ -35,7 +37,8 @@ function collectPostit_() {
     }
   });
 
-  upsertSourceRows_(rows);
+  var upsertResult = upsertSourceRows_(rows);
+  if (upsertResult.quarantined) reason += '격리 ' + upsertResult.quarantined + '건 ';
   logCollectRun_('postit', rows.length, failed, reason, new Date().toISOString());
 }
 
