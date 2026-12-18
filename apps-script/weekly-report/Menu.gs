@@ -5,5 +5,6 @@ function onOpen() {
     .createMenu('주간보고 자동화')
     .addItem('수집 - post-it', 'collectPostit_')
     .addItem('수집 - 캘린더', 'collectCalendar_')
+    .addItem('수집 - 팀룸', 'collectTeamroom_')
     .addToUi();
 }

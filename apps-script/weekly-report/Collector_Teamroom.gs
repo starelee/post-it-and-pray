@@ -1,0 +1,122 @@
+// 수집기 3: AI 팀 회의실(팀룸) 읽기 전용 REST API
+// 베이스 URL/토큰은 Script Properties에서만 읽는다 — 코드에 값 적지 않음.
+//   TEAMROOM_API_BASE  (기본 https://ai-team-room-d7g.pages.dev)
+//   TEAMROOM_API_KEY   (필수, read 범위 토큰)
+//   TEAMROOM_ROOM_SLUGS (선택, 쉼표 구분. 비우면 /api/rooms에서 이름에 'pepper'가
+//                         들어간 방을 자동으로 찾고, 없으면 'general'로 돌아감)
+//
+// 쓰기·MCP·admin은 403이고 GET /api/rooms, GET /api/rooms/:slug/messages만 허용됨(2026-12-18
+// 기준 확인). after/limit 쿼리 지원 여부가 불확실해서 워터마크(마지막 메시지 id)는 보내보되,
+// 서버가 무시하고 전체를 돌려줘도 소스키(메시지 id) upsert라 중복은 안 생긴다.
+//
+// '라벨만으로 완료 판정 금지' 규칙 때문에, 여기서는 완료 여부를 판정하지 않고 '후보'로만
+// 쌓는다 — 실제로 쓸지/어떤 업무로 볼지는 일일_업무로그의 수동 확정 칸에서 사람이 정한다.
+function collectTeamroom_() {
+  var cfg = getConfig_();
+  if (!cfg.teamroomApiBase || !cfg.teamroomApiKey) {
+    logCollectRun_('teamroom', 0, true, 'TEAMROOM_API_BASE/TEAMROOM_API_KEY 미설정', '');
+    return;
+  }
+
+  var rooms = resolveTeamroomRooms_(cfg);
+  if (!rooms.length) {
+    logCollectRun_('teamroom', 0, true, '대상 방을 찾지 못함', '');
+    return;
+  }
+
+  // 방마다 워터마크(마지막 메시지 id)가 다르므로 수집로그도 방 단위로 따로 남긴다.
+  rooms.forEach(function (room) {
+    var sourceTag = 'teamroom:' + room;
+    var after = getLastWatermark_(sourceTag);
+    var rows = [];
+    var lastSeenId = after ? Number(after) : 0;
+    var failed = false;
+    var reason = '';
+    try {
+      var url = cfg.teamroomApiBase + '/api/rooms/' + encodeURIComponent(room) + '/messages'
+        + (after ? '?after=' + encodeURIComponent(after) + '&limit=200' : '?limit=200');
+      var res = UrlFetchApp.fetch(url, {
+        headers: { Authorization: 'Bearer ' + cfg.teamroomApiKey },
+        muteHttpExceptions: true
+      });
+      if (res.getResponseCode() !== 200) {
+        failed = true;
+        reason = 'HTTP' + res.getResponseCode();
+      } else {
+        var json = JSON.parse(res.getContentText());
+        var messages = json.messages || json.data || [];
+        messages.forEach(function (msg) {
+          if (msg.id && Number(msg.id) <= lastSeenId) return; // 서버가 after를 무시해도 중복 방지
+          if (!isPepperResultCandidate_(msg)) return;
+          rows.push(buildTeamroomRow_(msg, room));
+          if (msg.id && Number(msg.id) > lastSeenId) lastSeenId = Number(msg.id);
+        });
+      }
+    } catch (e) {
+      failed = true;
+      reason = e.message;
+    }
+    upsertSourceRows_(rows);
+    logCollectRun_(sourceTag, rows.length, failed, reason, lastSeenId ? String(lastSeenId) : after);
+  });
+}
+
+function resolveTeamroomRooms_(cfg) {
+  var props = PropertiesService.getScriptProperties();
+  var pinned = props.getProperty('TEAMROOM_ROOM_SLUGS');
+  if (pinned) {
+    return pinned.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+  try {
+    var res = UrlFetchApp.fetch(cfg.teamroomApiBase + '/api/rooms', {
+      headers: { Authorization: 'Bearer ' + cfg.teamroomApiKey },
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200) return ['general'];
+    var json = JSON.parse(res.getContentText());
+    var list = json.rooms || json.data || [];
+    var matched = list
+      .map(function (r) { return r.slug || r.room || r.name || ''; })
+      .filter(function (slug) { return /pepper/i.test(slug); });
+    return matched.length ? matched : ['general'];
+  } catch (e) {
+    return ['general'];
+  }
+}
+
+// confirm/질문/공지 라벨은 제외하되, 라벨이 없거나 다른 값이어도 자동으로 '완료'로 보지는
+// 않는다(아래 buildTeamroomRow_에서 status는 항상 '후보').
+function isPepperResultCandidate_(msg) {
+  var label = String(msg.label || msg.label_summary || '').toLowerCase();
+  if (label.indexOf('confirm') !== -1 || label.indexOf('질문') !== -1 || label.indexOf('공지') !== -1) {
+    return false;
+  }
+  return true;
+}
+
+function buildTeamroomRow_(msg, room) {
+  var createdAt = msg.created_at ? new Date(msg.created_at) : new Date();
+  return {
+    sourceKey: 'teamroom:' + (msg.id != null ? msg.id : Utilities.getUuid()),
+    source: 'teamroom',
+    collectedAt: new Date(),
+    rawDate: Utilities.formatDate(createdAt, 'Asia/Seoul', 'yyyy-MM-dd'),
+    dateBasis: '실측',
+    text: msg.content || '',
+    categoryHint: '',
+    project: room,
+    status: '후보'
+  };
+}
+
+// 수집로그 마지막 행에서 해당 소스의 워터마크를 찾는다.
+function getLastWatermark_(source) {
+  var sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.COLLECT_LOG);
+  var data = sheet.getDataRange().getValues();
+  for (var i = data.length - 1; i >= 1; i--) {
+    if (data[i][1] === source && data[i][5]) {
+      return data[i][5];
+    }
+  }
+  return '';
+}
