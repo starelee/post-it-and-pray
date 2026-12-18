@@ -70,7 +70,8 @@ function mergeToDailyLog() {
     var type = statusToType_(status);
     var category = guessCategory_(text);
     var isLowConfidencePostit = source === 'postit' && String(dateBasis).indexOf('추정') === 0;
-    var defaultInclude = (source === 'calendar' && inCalWindow) || (source === 'postit' && !isLowConfidencePostit) ? 'Y' : '';
+    var isDeferredPostit = source === 'postit' && status === '보류'; // someday로 이관된 카드의 완료 — 실적 아님
+    var defaultInclude = (source === 'calendar' && inCalWindow) || (source === 'postit' && !isLowConfidencePostit && !isDeferredPostit) ? 'Y' : '';
 
     if (existingRow) {
       // 자동 칸(날짜·유형·카테고리(자동)·내용(자동)·날짜근거)만 갱신.
@@ -115,6 +116,7 @@ function statusToType_(status) {
   if (status === '대기') return '대기';
   if (status === '예정') return '예정';
   if (status === '후보') return '후보';
+  if (status === '보류') return '보류'; // someday 이관 — 완료로 세지 않음(아래 defaultInclude 참고)
   return status || '';
 }
 
