@@ -110,12 +110,27 @@ function buildTeamroomRow_(msg, room) {
   };
 }
 
+// 예전 코드(이메일 마스킹 전/멘션 줄 버그)로 이미 들어간 원천_로그 행을 고치는 안전한 방법.
+// 행을 지우지 않고, 워터마크만 0으로 되돌려서 다음 collectTeamroom() 실행이 그 방 메시지를
+// 전부 다시 불러오게 한다 — 소스키(메시지 id)가 같으면 upsertSourceRows_가 그 행을 새 마스킹
+// 규칙으로 덮어쓴다. 방 이름은 resolveTeamroomRooms_()와 같은 방식으로 정한다.
+function resetTeamroomWatermarks() {
+  var cfg = getConfig_();
+  var rooms = resolveTeamroomRooms_(cfg);
+  rooms.forEach(function (room) {
+    logCollectRun_('teamroom:' + room, 0, false, '워터마크 수동 초기화', '0');
+  });
+}
+
 // 수집로그 마지막 행에서 해당 소스의 워터마크를 찾는다.
+// '0'으로 리셋한 워터마크가 시트에 저장되면서 숫자 0으로 바뀌어(문자열이 아니라) truthy
+// 체크(`data[i][5]`)에 걸러져 과거의 다른(진짜) 워터마크로 건너뛰던 버그가 있었다 — 0도
+// 유효한 값으로 보도록 빈 문자열/미기록일 때만 건너뛰게 고쳤다.
 function getLastWatermark_(source) {
   var sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAMES.COLLECT_LOG);
   var data = sheet.getDataRange().getValues();
   for (var i = data.length - 1; i >= 1; i--) {
-    if (data[i][1] === source && data[i][5]) {
+    if (data[i][1] === source && data[i][5] !== '' && data[i][5] != null) {
       return data[i][5];
     }
   }
