@@ -196,7 +196,9 @@ curl -s -X POST "$BASE/api/tasks/reorder" -H "Authorization: Bearer $KEY" \
 주소: `https://post-it-and-pray.vercel.app/api/mcp`
 
 Claude 설정 → 커넥터 → 커스텀 커넥터 추가에 위 주소를 넣고, 뜨는 화면에서
-`POSTIT_API_KEY`를 직접 입력한 뒤 보드(프로젝트)를 고릅니다. 도구는 고른 보드의
+앱에 쓰는 구글 계정(`POSTIT_USER_ID`)으로 로그인한 뒤 보드(프로젝트)를 고릅니다.
+Supabase → Authentication → URL Configuration → Redirect URLs에
+`https://post-it-and-pray.vercel.app/oauth/callback`이 있어야 합니다. 도구는 고른 보드의
 오늘 목록 보기(`list_today_tasks`)와 완료(`complete_task`) 두 개뿐입니다.
 연결을 전부 끊으려면 `POSTIT_API_KEY`를 바꾸세요.
 

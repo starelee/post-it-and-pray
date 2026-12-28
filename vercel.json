@@ -24,7 +24,7 @@
       "destination": "/api/oauth?op=server"
     },
     {
-      "source": "/oauth/:op(register|authorize|token)",
+      "source": "/oauth/:op(register|authorize|callback|token)",
       "destination": "/api/oauth?op=:op"
     }
   ]

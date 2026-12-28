@@ -1,6 +1,6 @@
 'use strict';
 // /api/oauth?op=... — Claude 커넥터 로그인 (vercel.json의 rewrites로 연결)
-// resource / server: 메타데이터, register: 클라이언트 등록, authorize: 동의 화면, token: 토큰 발급
+// resource / server: 메타데이터, register: 클라이언트 등록, authorize/callback: 구글 로그인과 보드 선택, token: 토큰 발급
 const crypto = require('crypto');
 const lib = require('./_lib');
 const auth = require('./_oauth');
@@ -25,41 +25,68 @@ function page(res, status, inner) {
 const hidden = (p) => ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'response_type']
   .map((k) => '<input type="hidden" name="' + k + '" value="' + esc(p[k]) + '">').join('');
 
-const keyForm = (p, error) => (error ? '<p>' + esc(error) + '</p>' : '') +
-  '<form method="post" action="/oauth/authorize">' + hidden(p) +
-  '<label>API 키 (POSTIT_API_KEY)<input type="password" name="api_key" required autocomplete="current-password"></label>' +
-  '<button>다음</button></form>';
+const COOKIE = 'postit_oauth';
+const cookie = (value, age) => COOKIE + '=' + value + '; Path=/oauth; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Lax';
 
-async function authorize(req, res) {
-  const p = req.method === 'POST' ? form(req) : req.query || {};
+// 1단계: 요청을 쿠키에 담고 구글 로그인(Supabase Auth, PKCE)으로 보냄
+function start(req, res) {
+  const p = req.query || {};
   if (!REDIRECTS.includes(p.redirect_uri) || p.response_type !== 'code' || !p.code_challenge || p.code_challenge_method !== 'S256') {
     return page(res, 400, '<p>Claude에서 시작한 연결 요청이 아닙니다.</p>');
   }
-  if (req.method !== 'POST') return page(res, 200, keyForm(p));
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  res.setHeader('Set-Cookie', cookie(auth.sign('flow', { redirect: p.redirect_uri, state: p.state || '', challenge: p.code_challenge, verifier }, 600), 600));
+  const url = lib.getConfig().supabaseUrl + '/auth/v1/authorize?' + new URLSearchParams({
+    provider: 'google',
+    redirect_to: auth.baseUrl(req) + '/oauth/callback',
+    code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 's256',
+  });
+  return page(res, 200, '<p>Claude에서 직접 연결을 시작한 경우에만 진행하세요. post-it-and-pray에서 쓰는 구글 계정으로 로그인합니다.</p>' +
+    '<p><a href="' + esc(url) + '">Google로 로그인</a></p>');
+}
 
-  if (p.ticket) {
-    // 2단계: 보드 선택
-    if (!auth.verify(p.ticket, 'ticket')) return page(res, 401, keyForm(p, '시간이 지났습니다. 다시 입력해 주세요.'));
-    const { store } = await lib.loadStore();
-    if (!store.projects.some((x) => x.id === p.project)) return page(res, 400, keyForm(p, '보드를 다시 골라 주세요.'));
-    const code = auth.sign('code', { project: p.project, challenge: p.code_challenge, redirect: p.redirect_uri }, 300);
-    const url = new URL(p.redirect_uri);
-    url.searchParams.set('code', code);
-    if (p.state) url.searchParams.set('state', p.state);
-    res.setHeader('Location', url.toString());
-    return res.status(302).end();
-  }
+function readFlow(req) {
+  const m = new RegExp('(?:^|;\\s*)' + COOKIE + '=([^;]+)').exec(req.headers.cookie || '');
+  return m ? auth.verify(m[1], 'flow') : null;
+}
 
-  // 1단계: 키 확인
-  if (!process.env.POSTIT_API_KEY || !auth.safeEqual(String(p.api_key || '').trim(), process.env.POSTIT_API_KEY)) {
-    return page(res, 401, keyForm(p, 'API 키가 맞지 않습니다.'));
+// 2단계: 구글에서 돌아오면 상은님 계정인지 확인하고 보드를 고르게 함
+async function callback(req, res) {
+  const flow = readFlow(req);
+  const authCode = req.query && req.query.code;
+  if (!flow || !authCode) return page(res, 400, '<p>로그인이 끝나지 않았거나 시간이 지났습니다. Claude에서 다시 연결해 주세요.</p>');
+  const cfg = lib.getConfig();
+  const r = await fetch(cfg.supabaseUrl + '/auth/v1/token?grant_type=pkce', {
+    method: 'POST',
+    headers: { apikey: cfg.serviceRoleKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auth_code: authCode, code_verifier: flow.verifier }),
+  });
+  const session = r.ok ? await r.json() : null;
+  if (!session || !session.user || session.user.id !== cfg.userId) {
+    return page(res, 403, '<p>이 앱의 주인 계정이 아니거나 로그인에 실패했습니다.</p>');
   }
   const { store } = await lib.loadStore();
   const options = store.projects.map((x) => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('');
+  const ticket = auth.sign('ticket', { redirect: flow.redirect, state: flow.state, challenge: flow.challenge }, 300);
+  res.setHeader('Set-Cookie', cookie('', 0));
   return page(res, 200, '<p>Claude가 이 보드의 오늘 할 일만 읽고 완료할 수 있습니다.</p>' +
-    '<form method="post" action="/oauth/authorize">' + hidden(p) +
-    '<input type="hidden" name="ticket" value="' + auth.sign('ticket', {}, 300) + '">' +
+    '<form method="post" action="/oauth/authorize"><input type="hidden" name="ticket" value="' + esc(ticket) + '">' +
     '<label>보드<select name="project">' + options + '</select></label><button>연결</button></form>');
+}
+
+// 3단계: 보드를 고르면 Claude에 코드를 돌려줌
+async function grantCode(req, res) {
+  const p = form(req);
+  const t = auth.verify(p.ticket, 'ticket');
+  if (!t) return page(res, 401, '<p>시간이 지났습니다. Claude에서 다시 연결해 주세요.</p>');
+  const { store } = await lib.loadStore();
+  if (!store.projects.some((x) => x.id === p.project)) return page(res, 400, '<p>보드를 찾지 못했습니다. 다시 연결해 주세요.</p>');
+  const url = new URL(t.redirect);
+  url.searchParams.set('code', auth.sign('code', { project: p.project, challenge: t.challenge, redirect: t.redirect }, 300));
+  if (t.state) url.searchParams.set('state', t.state);
+  res.setHeader('Location', url.toString());
+  return res.status(302).end();
 }
 
 function form(req) {
@@ -121,7 +148,8 @@ module.exports = async (req, res) => {
         token_endpoint_auth_method: 'none',
       });
     }
-    if (op === 'authorize') return await authorize(req, res);
+    if (op === 'authorize') return req.method === 'POST' ? await grantCode(req, res) : start(req, res);
+    if (op === 'callback') return await callback(req, res);
     if (op === 'token') { lib.requireMethod(req, res, ['POST']); return token(req, res); }
     return res.status(404).json({ error: 'not_found' });
   } catch (err) {

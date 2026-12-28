@@ -20,7 +20,9 @@ let data = {
     { id: 'job', name: '구직', boards: boards({ today: [{ id: 9, text: '자소서', done: false }] }) },
   ],
 };
+let signedIn = 'u';
 global.fetch = async (url, o) => {
+  if (url.includes('/auth/v1/token')) return { ok: true, json: async () => ({ user: { id: signedIn } }) };
   if (o.method === 'PATCH') data = JSON.parse(o.body).data;
   return { ok: true, status: 200, text: async () => JSON.stringify([{ data, updated_at: 't' }]) };
 };
@@ -36,15 +38,20 @@ const redirect = 'https://claude.ai/api/mcp/auth_callback';
 const verifier = 'v'.repeat(50);
 const params = { redirect_uri: redirect, response_type: 'code', code_challenge_method: 'S256', state: 'st',
   code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url') };
-const authorize = (body) => call(oauth, { query: { op: 'authorize' }, body: { ...params, ...body } });
+const start = (extra) => call(oauth, { method: 'GET', query: { op: 'authorize', ...params, ...extra } });
+const back = (cookie) => call(oauth, { method: 'GET', query: { op: 'callback', code: 'g' }, headers: { cookie } });
 
-test('로그인 → 오늘 목록 → 완료, 고른 보드만', async () => {
-  assert.equal((await authorize({ api_key: 'wrong' })).code, 401);
-  assert.equal((await authorize({ api_key: 'k'.repeat(32), redirect_uri: 'https://evil.test/cb' })).code, 400);
-  assert.equal((await authorize({ ticket: 'a.b', project: 'work' })).code, 401);
-  const step1 = await authorize({ api_key: 'k'.repeat(32) });
-  const ticket = /name="ticket" value="([^"]+)"/.exec(step1.body)[1];
-  const step2 = await authorize({ ticket, project: 'work' });
+test('구글 로그인 → 오늘 목록 → 완료, 고른 보드만', async () => {
+  assert.equal((await start({ redirect_uri: 'https://evil.test/cb' })).code, 400);
+  const cookie = (await start()).headers['Set-Cookie'].split(';')[0];
+  assert.equal((await back('')).code, 400);
+  signedIn = 'someone-else';
+  assert.equal((await back(cookie)).code, 403);
+  signedIn = 'u';
+  const ticket = /name="ticket" value="([^"]+)"/.exec((await back(cookie)).body)[1];
+  const submit = (body) => call(oauth, { query: { op: 'authorize' }, body });
+  assert.equal((await submit({ ticket: 'a.b', project: 'work' })).code, 401);
+  const step2 = await submit({ ticket, project: 'work' });
   assert.equal(step2.code, 302);
   const code = new URL(step2.headers.Location).searchParams.get('code');
   const grant = { grant_type: 'authorization_code', code, redirect_uri: redirect };
