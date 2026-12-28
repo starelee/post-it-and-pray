@@ -1,0 +1,67 @@
+// node --test tests/mcp-connector.test.js  (Supabase는 가짜 fetch)
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('crypto');
+
+Object.assign(process.env, { SUPABASE_URL: 'https://x.test', SUPABASE_SERVICE_ROLE_KEY: 's', POSTIT_USER_ID: 'u', POSTIT_API_KEY: 'k'.repeat(32) });
+const oauth = require('../api/oauth');
+const mcp = require('../api/mcp');
+const lib = require('../api/_lib');
+
+const today = lib.todayKst();
+const boards = (b) => ({ ...lib.emptyBoards(), ...b });
+let data = {
+  version: 2, lupin: [], removed: [], projects: [
+    { id: 'work', name: '회사', boards: boards({
+      today: [{ id: 1, text: '보도자료', done: false }],
+      scheduled: [{ id: 2, text: '이월', done: false, scheduledDate: '2020-01-01' }, { id: 3, text: '나중', done: false, scheduledDate: '2999-01-01' }],
+      waiting: [{ id: 4, text: '회신' }],
+    }) },
+    { id: 'job', name: '구직', boards: boards({ today: [{ id: 9, text: '자소서', done: false }] }) },
+  ],
+};
+global.fetch = async (url, o) => {
+  if (o.method === 'PATCH') data = JSON.parse(o.body).data;
+  return { ok: true, status: 200, text: async () => JSON.stringify([{ data, updated_at: 't' }]) };
+};
+
+async function call(handler, { method = 'POST', query = {}, body, headers = {} }) {
+  const res = { headers: {}, code: 0, body: null,
+    setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; },
+    json(o) { this.body = o; return this; }, send(o) { this.body = o; return this; }, end() { return this; } };
+  await handler({ method, query, body, headers: { host: 'app.test', ...headers } }, res);
+  return res;
+}
+const redirect = 'https://claude.ai/api/mcp/auth_callback';
+const verifier = 'v'.repeat(50);
+const params = { redirect_uri: redirect, response_type: 'code', code_challenge_method: 'S256', state: 'st',
+  code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url') };
+const authorize = (body) => call(oauth, { query: { op: 'authorize' }, body: { ...params, ...body } });
+
+test('로그인 → 오늘 목록 → 완료, 고른 보드만', async () => {
+  assert.equal((await authorize({ api_key: 'wrong' })).code, 401);
+  assert.equal((await authorize({ api_key: 'k'.repeat(32), redirect_uri: 'https://evil.test/cb' })).code, 400);
+  assert.equal((await authorize({ ticket: 'a.b', project: 'work' })).code, 401);
+  const step1 = await authorize({ api_key: 'k'.repeat(32) });
+  const ticket = /name="ticket" value="([^"]+)"/.exec(step1.body)[1];
+  const step2 = await authorize({ ticket, project: 'work' });
+  assert.equal(step2.code, 302);
+  const code = new URL(step2.headers.Location).searchParams.get('code');
+  const grant = { grant_type: 'authorization_code', code, redirect_uri: redirect };
+  const tok = (body) => call(oauth, { query: { op: 'token' }, body });
+  assert.equal((await tok({ ...grant, code_verifier: 'bad' })).code, 400);
+  const tokens = (await tok({ ...grant, code_verifier: verifier })).body;
+  assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token })).code, 200);
+
+  const rpc = (method, p, t = tokens.access_token) => call(mcp, { body: { jsonrpc: '2.0', id: 1, method, params: p }, headers: { authorization: 'Bearer ' + t } });
+  assert.equal((await rpc('tools/list', {}, tokens.refresh_token)).code, 401);
+  assert.equal((await rpc('tools/list')).body.result.tools.length, 2);
+  const list = async () => (await rpc('tools/call', { name: 'list_today_tasks' })).body.result.structuredContent;
+  assert.deepEqual((await list()).tasks.map((t) => [t.id, t.carriedOver]), [['1', false], ['2', true]]);
+  const done = (id) => rpc('tools/call', { name: 'complete_task', arguments: { id } });
+  for (const id of ['9', '4', '3']) assert.equal((await done(id)).body.result.isError, true);
+  assert.equal((await done('1')).body.result.structuredContent.ok, true);
+  assert.equal((await done('1')).body.result.structuredContent.ok, true);
+  assert.deepEqual((await list()).tasks.map((t) => t.id), ['2']);
+  assert.equal(data.projects[1].boards.today[0].done, false);
+});
