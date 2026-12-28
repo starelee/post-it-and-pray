@@ -13,7 +13,7 @@ const boards = (b) => ({ ...lib.emptyBoards(), ...b });
 let data = {
   version: 2, lupin: [], removed: [], projects: [
     { id: 'work', name: '회사', boards: boards({
-      today: [{ id: 1, text: '보도자료', done: false }],
+      today: [{ id: 1, text: '보도자료', done: false, note: '메모', subtasks: [{ id: 's', text: '초안', done: true }] }],
       scheduled: [{ id: 2, text: '이월', done: false, scheduledDate: '2020-01-01' }, { id: 3, text: '나중', done: false, scheduledDate: '2999-01-01' }],
       waiting: [{ id: 4, text: '회신' }],
     }) },
@@ -65,6 +65,9 @@ test('구글 로그인 → 오늘 목록 → 완료, 고른 보드만', async ()
   assert.equal((await rpc('tools/list')).body.result.tools.length, 2);
   const list = async () => (await rpc('tools/call', { name: 'list_today_tasks' })).body.result.structuredContent;
   assert.deepEqual((await list()).tasks.map((t) => [t.id, t.carriedOver]), [['1', false], ['2', true]]);
+  const first = (await list()).tasks[0];
+  assert.equal(first.note, '메모');
+  assert.deepEqual(first.subtasks, [{ text: '초안', done: true }]);
   const done = (id) => rpc('tools/call', { name: 'complete_task', arguments: { id } });
   for (const id of ['9', '4', '3']) assert.equal((await done(id)).body.result.isError, true);
   assert.equal((await done('1')).body.result.structuredContent.ok, true);

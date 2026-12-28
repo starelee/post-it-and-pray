@@ -9,7 +9,7 @@ const TOOLS = [
   {
     name: 'list_today_tasks',
     title: '오늘 할 일 보기',
-    description: '연결한 보드의 오늘 할 일(안 끝난 것)을 돌려줍니다. carriedOver는 지난 수행 예정일에서 넘어온 항목입니다.',
+    description: '연결한 보드의 오늘 할 일(안 끝난 것)을 돌려줍니다. carriedOver는 지난 수행 예정일에서 넘어온 항목입니다. note는 메모 앞부분, subtasks는 하위 할 일입니다.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -56,6 +56,8 @@ async function callTool(name, args, projectId) {
         urgent: !!t.urgent,
         deadline: t.deadline || null,
         carriedOver: !!(t.scheduledDate && t.scheduledDate < today),
+        note: t.note ? String(t.note).slice(0, 200) : null,
+        subtasks: (t.subtasks || []).slice(0, 20).map((s) => ({ text: String(s.text || ''), done: !!s.done })),
       })),
     };
   }
