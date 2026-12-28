@@ -91,6 +91,7 @@ function token(req, res) {
 module.exports = async (req, res) => {
   try {
     const op = req.query && req.query.op;
+    res.on?.('finish', () => console.log('oauth', op, req.method, res.statusCode));
     const base = auth.baseUrl(req);
     if (op === 'resource') {
       return res.status(200).json({ resource: base + '/api/mcp', authorization_servers: [base] });

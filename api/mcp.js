@@ -101,6 +101,7 @@ async function handle(msg, projectId) {
 
 module.exports = async (req, res) => {
   try {
+    res.on?.('finish', () => console.log('mcp', req.method, res.statusCode));
     const bearer = /^Bearer\s+(.+)$/.exec(req.headers.authorization || '');
     const token = bearer ? auth.verify(bearer[1].trim(), 'access') : null;
     if (!token) {
