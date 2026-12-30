@@ -3641,6 +3641,10 @@
       li.className += ' move-arrive-' + moveHighlight.mode;
       moveHighlight = null;
     }
+    if (justAddedTaskId === task.id) {
+      li.className += ' task-enter';
+      justAddedTaskId = null;
+    }
     li.dataset.id = task.id;
     if (isGrouped(task)) li.dataset.group = task.group;
     li.addEventListener('pointerenter', () => placeEditChip(li));
@@ -6390,6 +6394,14 @@
   // checked/unchecked task re-lands below the divider (toggleTask).
   let moveHighlight = null;
 
+  // Set right before the render(s) caused by addTask, so the freshly built
+  // li for the task just created can play a one-shot entrance animation —
+  // renderItem consumes and clears it as soon as it matches. Task ids are
+  // globally unique (Date.now()), so this doesn't need a per-board key even
+  // though a draft scheduledDate can land the new task in a different
+  // board's render pass than boardId (see addTask).
+  let justAddedTaskId = null;
+
   // draft: 등록 전 입력창에서 마우스로 미리 정해둔 긴급/날짜/메모/하위 항목
   // ({ urgent, scheduledDate, deadline, note, subtasks: string[] }) — 새 항목
   // 입력창의 draft 컨트롤(아래 [data-newtask] 와이어링)에서 넘어옴.
@@ -6412,6 +6424,7 @@
       if (note) task.note = note;
     }
     lastAddedTaskId[boardId] = task.id;
+    justAddedTaskId = task.id;
     // 등록한 자리가 지금 안 보이면(접힌 구역, 날짜로 다른 보드행, focus 화면) 등록됐다고 알림.
     // 날짜 없이 입력창이 있는 보드에 그대로 등록한 경우는 눈에 보이니 생략.
     const destBoard = draft && draft.scheduledDate ? (boardId === 'waiting' ? 'waiting' : 'scheduled') : boardId;
