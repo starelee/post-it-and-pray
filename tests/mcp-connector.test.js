@@ -15,7 +15,9 @@ let data = {
     { id: 'work', name: '회사', boards: boards({
       today: [{ id: 1, text: '보도자료', done: false, note: '메모', subtasks: [{ id: 's', text: '초안', done: true }] }],
       scheduled: [{ id: 2, text: '이월', done: false, scheduledDate: '2020-01-01' }, { id: 3, text: '나중', done: false, scheduledDate: '2999-01-01' }],
-      waiting: [{ id: 4, text: '회신' }],
+      waiting: [{ id: 4, text: '회신', subtasks: [{ id: 's2', text: '확인', done: true, doneAt: '2026-12-15T09:00:00+09:00' }] }],
+      someday: [{ id: 5, text: '언젠가', done: false }],
+      archive: [{ id: 6, text: '지난주 완료', done: true, doneAt: '2026-12-10', from: 'today' }],
     }) },
     { id: 'job', name: '구직', boards: boards({ today: [{ id: 9, text: '자소서', done: false }] }) },
   ],
@@ -62,7 +64,7 @@ test('구글 로그인 → 오늘 목록 → 완료, 고른 보드만', async ()
 
   const rpc = (method, p, t = tokens.access_token) => call(mcp, { body: { jsonrpc: '2.0', id: 1, method, params: p }, headers: { authorization: 'Bearer ' + t } });
   assert.equal((await rpc('tools/list', {}, tokens.refresh_token)).code, 401);
-  assert.equal((await rpc('tools/list')).body.result.tools.length, 2);
+  assert.equal((await rpc('tools/list')).body.result.tools.length, 4);
   const list = async () => (await rpc('tools/call', { name: 'list_today_tasks' })).body.result.structuredContent;
   assert.deepEqual((await list()).tasks.map((t) => [t.id, t.carriedOver]), [['1', false], ['2', true]]);
   const first = (await list()).tasks[0];
@@ -74,4 +76,20 @@ test('구글 로그인 → 오늘 목록 → 완료, 고른 보드만', async ()
   assert.equal((await done('1')).body.result.structuredContent.ok, true);
   assert.deepEqual((await list()).tasks.map((t) => t.id), ['2']);
   assert.equal(data.projects[1].boards.today[0].done, false);
+
+  // list_open_tasks — today/waiting/someday/scheduled 전체(완료된 1번은 이제 빠짐), 보드 하나만도 가능
+  const openAll = (await rpc('tools/call', { name: 'list_open_tasks' })).body.result.structuredContent;
+  assert.equal(openAll.board, null);
+  assert.deepEqual(openAll.tasks.map((t) => [t.id, t.board]).sort(), [['2', 'scheduled'], ['3', 'scheduled'], ['4', 'waiting'], ['5', 'someday']]);
+  const openWaiting = (await rpc('tools/call', { name: 'list_open_tasks', arguments: { board: 'waiting' } })).body.result.structuredContent;
+  assert.deepEqual(openWaiting.tasks.map((t) => t.id), ['4']);
+  assert.deepEqual(openWaiting.tasks[0].subtasks, [{ text: '확인', done: true }]);
+  assert.equal((await rpc('tools/call', { name: 'list_open_tasks', arguments: { board: 'archive' } })).body.result.isError, true);
+
+  // list_completed_tasks — 항목 자체 완료(archive로 넘어간 것, 오늘 막 끝낸 것)와 하위 항목 완료를 doneAt 오름차순으로
+  const since = (await rpc('tools/call', { name: 'list_completed_tasks', arguments: { start: '2026-12-10', end: today } })).body.result.structuredContent;
+  assert.deepEqual(since.completions.map((c) => [c.type, c.id || c.taskId]), [['task', '6'], ['subtask', '4'], ['task', '1']]);
+  assert.equal(since.completions[1].subtaskText, '확인');
+  assert.equal((await rpc('tools/call', { name: 'list_completed_tasks', arguments: { start: today, end: '2026-12-01' } })).body.result.isError, true);
+  assert.equal((await rpc('tools/call', { name: 'list_completed_tasks', arguments: { start: 'nope', end: today } })).body.result.isError, true);
 });

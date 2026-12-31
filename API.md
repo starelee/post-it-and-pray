@@ -198,8 +198,21 @@ curl -s -X POST "$BASE/api/tasks/reorder" -H "Authorization: Bearer $KEY" \
 Claude 설정 → 커넥터 → 커스텀 커넥터 추가에 위 주소를 넣고, 뜨는 화면에서
 앱에 쓰는 구글 계정(`POSTIT_USER_ID`)으로 로그인한 뒤 보드(프로젝트)를 고릅니다.
 Supabase → Authentication → URL Configuration → Redirect URLs에
-`https://post-it-and-pray.vercel.app/oauth/callback`이 있어야 합니다. 도구는 고른 보드의
-오늘 목록 보기(`list_today_tasks`)와 완료(`complete_task`) 두 개뿐입니다.
+`https://post-it-and-pray.vercel.app/oauth/callback`이 있어야 합니다. 도구는 모두 고른
+보드(프로젝트) 하나로 범위가 묶여 있고, 쓰기는 `complete_task` 하나뿐입니다(그 외 3개는
+읽기 전용):
+- `list_today_tasks` — 오늘 할 일(안 끝난 것) 보기.
+- `complete_task` — 오늘 목록의 항목 하나를 완료 처리.
+- `list_open_tasks` — today/waiting/someday/scheduled 전체(또는 board 하나)의 안 끝난
+  항목. scheduledDate/deadline/note/subtasks 포함. 주간보고 작성 때 "오늘 목록"에
+  안 보이는 pray later(someday)·waiting 건도 이걸로 본다.
+- `list_completed_tasks` — start~end(KST, 포함) 기간에 완료된 항목. 항목 자체 완료
+  (`type:"task"`, `doneAt`은 날짜만)와 하위 항목 완료(`type:"subtask"`, `doneAt`은 시각까지)를
+  모두 돌려준다. `doneAt`은 완료할 때 이미 기록되고 있어(`_lib.js`의 `applyTaskPatch`/
+  `normalizeTask`, `script.js`의 하위 항목 체크 로직) 새로 손볼 건 없었다 — 다만
+  `doneAt` 없이 완료 표시만 있던 **옛 하위 항목**은 날짜를 모르므로 이 도구 결과에
+  나오지 않는다(의도적으로 추정·백필하지 않음, SCHEMA.md "마이그레이션/정규화" 참고).
+  항목 자체(task) 완료는 옛 데이터도 로드 시 오늘 날짜로 백필되므로 전부 나온다.
 연결을 전부 끊으려면 `POSTIT_API_KEY`를 바꾸세요.
 
 테스트: `node --test tests/mcp-connector.test.js`
