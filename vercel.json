@@ -2,7 +2,30 @@
   "headers": [
     {
       "source": "/(style\\.css|script\\.js)",
-      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/.well-known/oauth-protected-resource/:path*",
+      "destination": "/api/oauth?op=resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/oauth?op=resource"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server",
+      "destination": "/api/oauth?op=server"
+    },
+    {
+      "source": "/oauth/:op(register|authorize|callback|token)",
+      "destination": "/api/oauth?op=:op"
     }
   ]
 }

@@ -190,3 +190,16 @@ curl -s -X POST "$BASE/api/tasks/reorder" -H "Authorization: Bearer $KEY" \
   보드라서, 팀룸에서 부를 때는 보이는 범위를 생각해 주세요. lupin 항목은
   체크해도 완료 기록으로 넘어가지 않고, 어제 이전에 체크한 항목은 다음
   정리 때 사라집니다(앱과 같음).
+
+## Claude 커넥터 (MCP)
+
+주소: `https://post-it-and-pray.vercel.app/api/mcp`
+
+Claude 설정 → 커넥터 → 커스텀 커넥터 추가에 위 주소를 넣고, 뜨는 화면에서
+앱에 쓰는 구글 계정(`POSTIT_USER_ID`)으로 로그인한 뒤 보드(프로젝트)를 고릅니다.
+Supabase → Authentication → URL Configuration → Redirect URLs에
+`https://post-it-and-pray.vercel.app/oauth/callback`이 있어야 합니다. 도구는 고른 보드의
+오늘 목록 보기(`list_today_tasks`)와 완료(`complete_task`) 두 개뿐입니다.
+연결을 전부 끊으려면 `POSTIT_API_KEY`를 바꾸세요.
+
+테스트: `node --test tests/mcp-connector.test.js`
